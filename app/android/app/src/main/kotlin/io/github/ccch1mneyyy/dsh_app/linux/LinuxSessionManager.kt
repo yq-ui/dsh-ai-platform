@@ -26,7 +26,7 @@ class LinuxSessionManager(private val context: Context) {
         val probe = helper.probe() ?: return local.toMap() + mapOf("rootError" to "helper_unavailable")
         var chrootWorks = false
         if (probe.optInt("uid", -1) == 0 && rootfs != null && File(rootfs, "bin/sh").isFile) {
-            val test = helper.exec(rootfs, listOf("/bin/sh", "-c", "uname -m"), 8_000)
+            val test = helper.runCommand(rootfs, listOf("/bin/sh", "-c", "uname -m"), 8_000)
             chrootWorks = test != null && test.optBoolean("ok") && test.optString("stdout").trim() == "aarch64"
         }
         val caps = local.copy(
@@ -69,12 +69,12 @@ class LinuxSessionManager(private val context: Context) {
         mapOf("id" to it.id, "mode" to it.mode, "rootfs" to it.rootfs, "state" to it.state)
     }
 
-    fun exec(id: String, command: String, timeoutMs: Long = 30_000L): Map<String, Any?> {
+    fun runCommand(id: String, command: String, timeoutMs: Long = 30_000L): Map<String, Any?> {
         val session = sessions[id] ?: return mapOf("ok" to false, "code" to "unknown_session")
         if (command.isEmpty() || command.length > 8192) return mapOf("ok" to false, "code" to "bad_command")
         val timeout = timeoutMs.coerceIn(1_000L, 640_000L)
         return if (session.mode == "chroot") {
-            val response: JSONObject? = helper.exec(session.rootfs, listOf("/bin/sh", "-c", command), timeout)
+            val response: JSONObject? = helper.runCommand(session.rootfs, listOf("/bin/sh", "-c", command), timeout)
             if (response == null) return mapOf("ok" to false, "code" to "helper_unavailable")
             mapOf(
                 "ok" to response.optBoolean("ok"),

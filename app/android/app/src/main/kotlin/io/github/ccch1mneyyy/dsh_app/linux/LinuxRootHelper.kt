@@ -54,7 +54,7 @@ class LinuxRootHelper(private val context: Context) {
 
     fun probe(): JSONObject? = request(JSONObject().put("op", "probe"), 15_000)
 
-    fun exec(rootfs: String, argv: List<String>, timeoutMs: Long): JSONObject? {
+    fun runCommand(rootfs: String, argv: List<String>, timeoutMs: Long): JSONObject? {
         val body = JSONObject().put("op", "exec").put("rootfs", rootfs).put("timeoutMs", timeoutMs)
         body.put("argv", JSONArray(argv))
         return request(body, timeoutMs + 5_000)
@@ -81,7 +81,7 @@ object LinuxRootHelperMain {
                 val req = JSONObject(line)
                 when (req.optString("op")) {
                     "probe" -> probe()
-                    "exec" -> exec(req)
+                    "exec" -> runRequest(req)
                     else -> JSONObject().put("ok", false).put("error", "unknown_op")
                 }
             } catch (e: Exception) {
@@ -105,7 +105,7 @@ object LinuxRootHelperMain {
         return out
     }
 
-    private fun exec(req: JSONObject): JSONObject {
+    private fun runRequest(req: JSONObject): JSONObject {
         val rootfs = req.optString("rootfs")
         val argvJson = req.optJSONArray("argv") ?: JSONArray()
         val argv = (0 until argvJson.length()).map { argvJson.optString(it) }

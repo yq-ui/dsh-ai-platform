@@ -59,7 +59,7 @@ class LinuxPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel
                     "sessionStart" -> manager.start(call.argument<String>("mode") ?: "auto", call.argument<String>("rootfs") ?: "")
                     "sessionStop" -> manager.stop(call.argument<String>("session") ?: "")
                     "sessionStatus" -> mapOf("ok" to true, "sessions" to manager.status())
-                    "exec" -> manager.exec(call.argument<String>("session") ?: "", call.argument<String>("command") ?: "",
+                    "exec" -> manager.runCommand(call.argument<String>("session") ?: "", call.argument<String>("command") ?: "",
                         (call.argument<Number>("timeoutMs")?.toLong()) ?: 30_000L)
                     "packages" -> {
                         val plan = LinuxPackageManager.build(
@@ -67,7 +67,7 @@ class LinuxPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel
                             call.argument<List<String>>("packages") ?: emptyList(),
                             call.argument<String>("term") ?: "",
                         )
-                        if (plan["ok"] != true) plan else manager.exec(
+                        if (plan["ok"] != true) plan else manager.runCommand(
                             call.argument<String>("session") ?: "", plan["command"] as String,
                             (call.argument<Number>("timeoutMs")?.toLong()) ?: 120_000L,
                         )
@@ -76,7 +76,7 @@ class LinuxPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel
                     "desktopStop" -> desktop.stop(call.argument<String>("session") ?: "")
                     "desktopStatus" -> desktop.status(call.argument<String>("session") ?: "")
                     "box64Status" -> {
-                        val r = manager.exec(call.argument<String>("session") ?: "", "command -v box64 && box64 --version 2>&1 | head -1", 10_000L)
+                        val r = manager.runCommand(call.argument<String>("session") ?: "", "command -v box64 && box64 --version 2>&1 | head -1", 10_000L)
                         mapOf("ok" to r["ok"], "installed" to ((r["stdout"] as? String)?.contains("Box64") == true), "raw" to r)
                     }
                     "snapshot" -> snapshots.create(call.argument<String>("name") ?: "")
