@@ -206,9 +206,9 @@ jobs:
       - name: publish release asset
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: yq-ui/dsh-build
+          GH_REPO: yq-ui/dsh-ai-platform
         run: |
           TAG="apk-$(date +%Y%m%d)-${{ github.run_id }}"
-          gh release create "$TAG" --title "$TAG" --notes "source=${{ inputs.source_ref }}" || true
+          gh release create "$TAG" --title "$TAG" --notes "run=${{ github.run_id }} ref=${{ github.ref_name }}" || true
           gh release upload "$TAG" app/build/app/outputs/flutter-apk/*.apk --clobber
           echo "APK_RELEASE=$TAG" >> $GITHUB_ENV
