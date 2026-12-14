@@ -76,4 +76,19 @@ class LinuxBridge {
     if (list is! List) return const [];
     return [for (final item in list) if (item is Map) {'id': '${item['id']}', 'name': '${item['name']}'}];
   }
+
+  Future<Map<Object?, Object?>> desktopFrame(String session) async {
+    final raw = await _methods.invokeMapMethod<Object?, Object?>('desktopFrame', {'session': session});
+    return raw ?? const {};
+  }
+
+  Future<Map<Object?, Object?>> desktopTap(String session, int x, int y) async {
+    final raw = await _methods.invokeMapMethod<Object?, Object?>('desktopTap', {'session': session, 'x': x, 'y': y});
+    return raw ?? const {};
+  }
+
+  Future<Map<Object?, Object?>> desktopType(String session, String text) async {
+    final raw = await _methods.invokeMapMethod<Object?, Object?>('desktopType', {'session': session, 'text': text});
+    return raw ?? const {};
+  }
 }

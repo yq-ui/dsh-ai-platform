@@ -5,6 +5,7 @@ set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 PKGS=(
   xfce4 xfce4-terminal dbus-x11 xauth x11-utils x11-xserver-utils
+  xvfb xdotool imagemagick
   fontconfig fonts-noto-cjk mesa-utils pulseaudio
 )
 apt-get update

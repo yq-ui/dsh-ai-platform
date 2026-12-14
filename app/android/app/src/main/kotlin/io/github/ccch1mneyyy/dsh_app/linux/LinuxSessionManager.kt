@@ -65,6 +65,8 @@ class LinuxSessionManager(private val context: Context) {
         return mapOf("ok" to true, "session" to id, "mode" to session.mode)
     }
 
+    fun rootfsOf(id: String): String? = sessions[id]?.rootfs
+
     fun status(): List<Map<String, Any?>> = sessions.values.map {
         mapOf("id" to it.id, "mode" to it.mode, "rootfs" to it.rootfs, "state" to it.state)
     }

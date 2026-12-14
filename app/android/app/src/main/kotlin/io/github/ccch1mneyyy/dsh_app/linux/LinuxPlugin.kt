@@ -75,6 +75,18 @@ class LinuxPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel
                     "desktopStart" -> desktop.start(call.argument<String>("session") ?: "")
                     "desktopStop" -> desktop.stop(call.argument<String>("session") ?: "")
                     "desktopStatus" -> desktop.status(call.argument<String>("session") ?: "")
+                    "desktopFrame" -> {
+                        val sid = call.argument<String>("session") ?: ""
+                        val rootfs = manager.rootfsOf(sid)
+                        if (rootfs == null) mapOf("ok" to false, "code" to "unknown_session")
+                        else desktop.frame(sid, rootfs)
+                    }
+                    "desktopTap" -> desktop.tap(
+                        call.argument<String>("session") ?: "",
+                        call.argument<Number>("x")?.toInt() ?: 0,
+                        call.argument<Number>("y")?.toInt() ?: 0,
+                    )
+                    "desktopType" -> desktop.type(call.argument<String>("session") ?: "", call.argument<String>("text") ?: "")
                     "installBox64" -> {
                         val target = java.io.File(installer.rootfsDir, "usr/local/bin/box64")
                         try {
