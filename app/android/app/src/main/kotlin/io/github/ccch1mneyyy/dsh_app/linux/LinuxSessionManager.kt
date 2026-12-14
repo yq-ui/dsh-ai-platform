@@ -1,6 +1,7 @@
 package io.github.ccch1mneyyy.dsh_app.linux
 
 import android.content.Context
+import io.github.ccch1mneyyy.dsh_app.runtime.launchLinuxProcess
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
@@ -103,13 +104,12 @@ class LinuxSessionManager(private val context: Context) {
             "/bin/sh", "-c", command,
         )
         return try {
-            val builder = ProcessBuilder(argv)
-            val env = builder.environment()
-            env["PROOT_LOADER"] = "$native/libproot-loader.so"
-            env["PROOT_TMP_DIR"] = tmpDir.absolutePath
-            env["PROOT_L2S_DIR"] = "${root.path}/root/.l2s"
-            env["LD_LIBRARY_PATH"] = native
-            val process = builder.start()
+            val process = launchLinuxProcess(argv, mapOf(
+                "PROOT_LOADER" to "$native/libproot-loader.so",
+                "PROOT_TMP_DIR" to tmpDir.absolutePath,
+                "PROOT_L2S_DIR" to "${root.path}/root/.l2s",
+                "LD_LIBRARY_PATH" to native,
+            ), context.filesDir)
             val out = StringBuilder(); val err = StringBuilder()
             val t1 = Thread { process.inputStream.bufferedReader().use { it.forEachLine { l -> out.append(l).append('\n') } } }
             val t2 = Thread { process.errorStream.bufferedReader().use { it.forEachLine { l -> err.append(l).append('\n') } } }

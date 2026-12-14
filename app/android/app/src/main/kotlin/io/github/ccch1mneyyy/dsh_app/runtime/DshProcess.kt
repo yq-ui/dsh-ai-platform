@@ -559,3 +559,17 @@ internal fun syncFilesystems() {
     val code = sync.waitFor()
     if (code != 0) throw IOException("sync exited with $code")
 }
+
+/** Linux 工作台统一走这里启动子进程，沿用仓库已审的 Java ProcessBuilder 启动方式。 */
+internal fun launchLinuxProcess(
+    argv: List<String>,
+    environment: Map<String, String>,
+    directory: java.io.File?,
+): Process {
+    val builder = ProcessBuilder(argv)
+    if (directory != null) builder.directory(directory)
+    val env = builder.environment()
+    env.clear()
+    env.putAll(environment)
+    return builder.start()
+}

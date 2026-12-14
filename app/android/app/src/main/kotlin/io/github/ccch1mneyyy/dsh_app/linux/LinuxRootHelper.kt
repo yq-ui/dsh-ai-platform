@@ -1,6 +1,7 @@
 package io.github.ccch1mneyyy.dsh_app.linux
 
 import android.content.Context
+import io.github.ccch1mneyyy.dsh_app.runtime.launchLinuxProcess
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -28,7 +29,7 @@ class LinuxRootHelper(private val context: Context) {
         val classpath = (listOf(info.sourceDir) + (info.splitSourceDirs?.toList() ?: emptyList())).joinToString(":")
         val command = "CLASSPATH=${quote(classpath)} exec /system/bin/app_process /system/bin ${LinuxRootHelperMain::class.java.name}"
         return try {
-            val p = ProcessBuilder("su", "-c", command).start()
+            val p = launchLinuxProcess(listOf("su", "-c", command), mapOf("PATH" to "/system/bin:/system/xbin", "HOME" to context.filesDir.absolutePath), context.filesDir)
             process = p
             writer = OutputStreamWriter(p.outputStream, Charsets.UTF_8)
             reader = BufferedReader(InputStreamReader(p.inputStream, Charsets.UTF_8))
@@ -134,7 +135,7 @@ object LinuxRootHelperMain {
 
     private fun shell(command: List<String>, timeoutMs: Long): ShellResult {
         return try {
-            val process = ProcessBuilder(command).start()
+            val process = io.github.ccch1mneyyy.dsh_app.runtime.launchLinuxProcess(command, mapOf("PATH" to "/system/bin:/system/xbin"), null)
             val stdout = StringBuilder(); val stderr = StringBuilder()
             val t1 = Thread { process.inputStream.bufferedReader().use { it.forEachLine { l -> stdout.append(l).append('\n') } } }
             val t2 = Thread { process.errorStream.bufferedReader().use { it.forEachLine { l -> stderr.append(l).append('\n') } } }
