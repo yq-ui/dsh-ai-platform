@@ -43,3 +43,4 @@ ts	phase	decision	why	evidence	result
 	用户要求该目录为整个项目源码根
 	git d0db390；node 测试 115 通过；docs hygiene OK
 	已推送
+2026-12-15T11:30:00Z	coexist	与用户现有 io.github.ccch1mneyyy.dsh_app 共存：side build 包名 .test 不变，应用名改为 DSH AI Platform 便于区分，并提交 ci/debug.keystore 让每次构建同签名可原地升级	用户要求新 APK 与已装 DSH 共存	commit a9ec584 + aa068ab; build run 49417132888 success (runtime=true)	成功，待真机安装验证
