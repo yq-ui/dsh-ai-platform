@@ -458,6 +458,7 @@ final _pages = <SettingsPageMeta>[
     title: (l) => 'MCP 工具中心',
     group: _abilities,
     keywords: (l) => l.searchKwLinux,
+    row: false,
   ),
   SettingsPageMeta(
     SettingsPageId.linuxDesktop,
@@ -502,6 +503,7 @@ final _pages = <SettingsPageMeta>[
     keywords: (l) => l.searchKwLinux,
     freq: Freq.low,
     links: const ['linux-workbench'],
+    row: false,
   ),
   SettingsPageMeta(
     SettingsPageId.linuxEnvironment,
