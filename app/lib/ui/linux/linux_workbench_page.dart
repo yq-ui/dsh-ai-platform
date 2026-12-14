@@ -120,7 +120,7 @@ class _LinuxWorkbenchPageState extends ConsumerState<LinuxWorkbenchPage> {
                     OutlinedButton(
                       onPressed: view.busy ? null : () async {
                         final r = await ref.read(linuxBridgeProvider).installBox64();
-                        if (mounted) {
+                        if (context.mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                             content: Text(r['ok'] == true ? 'Box64 已安装到客体' : 'Box64 安装失败：${r['code']}'),
                           ));
