@@ -1,0 +1,9 @@
+.gradle/
+node_modules/
+.dart_tool/
+build/
+__pycache__/
+app/android/local.properties
+app/android/key.properties
+app/android/gradle/wrapper/gradle-wrapper.jar
+*.log

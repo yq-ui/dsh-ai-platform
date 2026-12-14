@@ -1,0 +1,171 @@
+name: Build debug APK
+on:
+  workflow_dispatch:
+    inputs:
+      runtime:
+        description: "Build the bundled runtime (false = UI-only fast build)"
+        type: boolean
+        default: true
+  push:
+    branches: [ main ]
+    paths: [ 'app/**', 'runtime/**', '.github/workflows/build-apk.yml' ]
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: pin debug keystore
+        run: |
+          mkdir -p ~/.android
+          keytool -genkeypair -v -keystore ~/.android/debug.keystore \
+            -storepass android -keypass android -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US" 2>/dev/null
+          chmod 600 ~/.android/debug.keystore
+          keytool -list -keystore ~/.android/debug.keystore -storepass android | tail -2
+          # Sign with that key explicitly. Relying on ~/.android alone let AGP mint a new
+          # debug key on every run, so each build needed an uninstall before installing.
+          printf 'storeFile=%s\nstorePassword=android\nkeyAlias=androiddebugkey\nkeyPassword=android\n' "$HOME/.android/debug.keystore" > app/android/key.properties
+          cat app/android/key.properties
+      - name: fetch builtin content
+        run: |
+          mkdir -p app/assets/builtin
+          if [ -f app/assets/builtin/.keep-placeholder ]; then
+            echo "no builtin bundle in this source tree; skipping"
+            exit 0
+          fi
+          curl -fsSL --retry 6 --retry-delay 3 -o app/assets/builtin/builtin.zip \
+            https://github.com/yq-ui/dsh-Go/releases/download/builtin-v5/builtin.zip || true
+          if [ -s app/assets/builtin/builtin.zip ]; then
+            ls -l app/assets/builtin/builtin.zip
+          else
+            echo "builtin.zip unavailable; continuing without it"
+            rm -f app/assets/builtin/builtin.zip
+          fi
+      - name: build reverse toolchain add-on
+        run: |
+          if [ -f ci/build-addon.sh ]; then
+            bash ci/build-addon.sh app/assets/builtin/re-toolchain-addon.zip /tmp/re-addon
+          else
+            echo "ci/build-addon.sh absent on this ref; skipping add-on"
+          fi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.7'
+          channel: stable
+          cache: true
+      - name: cache gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('app/android/**/*.gradle*', 'app/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-
+      - name: cache runtime inputs
+        uses: actions/cache@v4
+        with:
+          path: runtime/.cache
+          key: runtime-inputs-r16-${{ hashFiles('runtime/build-runtime.sh') }}
+      - name: cache built runtime
+        if: ${{ inputs.runtime }}
+        uses: actions/cache@v4
+        with:
+          path: runtime/out
+          key: runtime-out-${{ hashFiles('runtime/build-runtime.sh', 'runtime/lib/**', 'runtime/patches/**', 'runtime/locks/**') }}
+      - name: bake builtin content into the rootfs
+        if: false  # disabled until the manifest rewrite is verified on a real install
+        run: |
+          set -euo pipefail
+          R=runtime/out/arm64-v8a/assets/runtime
+          test -f "$R/rootfs-arm64-v8a.tar.xz"
+          W=$(mktemp -d)
+          mkdir -p "$W/rootfs" "$W/pack"
+          tar -xJf "$R/rootfs-arm64-v8a.tar.xz" -C "$W/rootfs"
+          unzip -q app/assets/builtin/builtin.zip -d "$W/pack"
+          mkdir -p "$W/rootfs/root/.dsh/skills" "$W/rootfs/root/.dsh/dsh-go/plugins" "$W/rootfs/opt/dsh-app/builtin/plugins"
+          cp -a "$W/pack/skills/." "$W/rootfs/root/.dsh/skills/"
+          cp -a "$W/pack/native/." "$W/rootfs/root/.dsh/dsh-go/plugins/"
+          cp -a "$W/pack/cordis/." "$W/rootfs/opt/dsh-app/builtin/plugins/"
+          mkdir -p "$W/rootfs/root/.dsh/dsh-app/builtin-docs"
+          cp -a "$W/pack/docs/." "$W/rootfs/root/.dsh/dsh-app/builtin-docs/"
+          python3 - "$W/rootfs" "$W/pack" <<'PY'
+          import json, os, shutil, sys
+          rootfs, pack = sys.argv[1], sys.argv[2]
+          manifest = json.load(open(os.path.join(pack, 'manifest.json')))
+          profile = os.path.join(rootfs, 'root/.dsh/profiles/web')
+          modules = os.path.join(profile, 'node_modules')
+          entries = []
+          for name in manifest.get('native', []):
+              entries.append((name, '/root/.dsh/dsh-go/plugins/' + name, os.path.join(pack, 'native', name)))
+          for plugin in manifest.get('cordis', []):
+              entries.append((plugin['name'], '/opt/dsh-app/builtin/plugins/' + plugin['dir'], os.path.join(pack, 'cordis', plugin['dir'])))
+          if os.path.isdir(profile):
+              os.makedirs(modules, exist_ok=True)
+              for name, guest_path, source in entries:
+                  target = os.path.join(modules, name)
+                  shutil.rmtree(target, ignore_errors=True)
+                  shutil.copytree(source, target)
+              path = os.path.join(profile, 'package.json')
+              data = json.load(open(path)) if os.path.isfile(path) else {'dependencies': {}, 'dsh': {'profile': {'bundles': []}}}
+              deps = data.setdefault('dependencies', {})
+              bundles = data.setdefault('dsh', {}).setdefault('profile', {}).setdefault('bundles', [])
+              for name, guest_path, _ in entries:
+                  deps.setdefault(name, 'link:' + guest_path)
+                  if name not in bundles:
+                      bundles.append(name)
+              json.dump(data, open(path, 'w'), indent=1)
+              print('baked profile registration:', len(entries))
+          else:
+              print('no profiles/web in the image; the app registers after its first boot')
+          PY
+          tar -C "$W/rootfs" --numeric-owner --owner=0 --group=0 --sort=name -cJf "$R/rootfs-arm64-v8a.tar.xz" .
+          python3 - "$R" <<'PY'
+          import hashlib, json, lzma, os, sys
+          r = sys.argv[1]
+          archive = os.path.join(r, 'rootfs-arm64-v8a.tar.xz')
+          raw = lzma.decompress(open(archive, 'rb').read())
+          m = json.load(open(os.path.join(r, 'manifest.json')))
+          m['rootfsSha256'] = hashlib.sha256(open(archive, 'rb').read()).hexdigest()
+          m['rootfsBytes'] = os.path.getsize(archive)
+          m['tarSha256'] = hashlib.sha256(raw).hexdigest()
+          m['tarBytes'] = len(raw)
+          m['uncompressedBytes'] = len(raw)
+          json.dump(m, open(os.path.join(r, 'manifest.json'), 'w'), indent=1)
+          print('manifest updated', m['rootfsBytes'])
+          PY
+          rm -rf "$W"
+      - name: pub get
+        working-directory: app
+        run: flutter pub get
+      - name: build bundled runtime (arm64)
+        if: ${{ inputs.runtime }}
+        run: bash runtime/build-runtime.sh arm64-v8a
+      - name: build side debug arm64
+        working-directory: app
+        env:
+          DSH_SIDE_BUILD: '1'
+        run: flutter build apk --debug --flavor arm64 -t lib/main.dart
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dsh-go-side-debug-arm64
+          path: app/build/app/outputs/flutter-apk/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: publish release asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: yq-ui/dsh-build
+        run: |
+          TAG="apk-$(date +%Y%m%d)-${{ github.run_id }}"
+          gh release create "$TAG" --title "$TAG" --notes "source=${{ inputs.source_ref }}" || true
+          gh release upload "$TAG" app/build/app/outputs/flutter-apk/*.apk --clobber
+          echo "APK_RELEASE=$TAG" >> $GITHUB_ENV
