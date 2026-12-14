@@ -211,8 +211,7 @@ class SettingsScreen extends ConsumerWidget {
               onTap: () => _push(context, const MediaSettingsPage()),
             ),
             if (ref.watch(operatingSystemProvider) == 'ohos') const LinuxEnvironmentTile(tint: SettingsHues.abilities),
-            if (ref.watch(operatingSystemProvider) == 'android')
-              SettingsTile(
+            SettingsTile(
                 icon: AppIcons.command,
                 tint: SettingsHues.abilities,
                 spot: SettingsIndex.entry(SettingsPageId.linuxWorkbench),
