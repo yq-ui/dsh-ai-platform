@@ -11,3 +11,8 @@
   - Dart：`app/lib/linux/{linux_models,linux_bridge,linux_state}.dart`，`app/lib/ui/linux/linux_workbench_page.dart`，在设置页（Android）加入口与 `SettingsPageId.linuxWorkbench`。
 - Phase 6/7 基础模块：`runtime/mcp/registry.mjs`、`runtime/teams/team-engine.mjs`、`runtime/agents/models.mjs` 及测试。
 - 云端构建 run `49301936979` 触发中（验证 Kotlin/Dart 编译）。
+
+## 2026-12-15
+- 新增 `runtime/linux/plugin.mjs` Cordis 插件入口与测试；Node 测试 111 项通过。
+- run 49349548821 完整构建成功；Android JVM 单测通过（修复 native launch guard）。
+- 未完成项记录在 KNOWN_LIMITATIONS.md。
