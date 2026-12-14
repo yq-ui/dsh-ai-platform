@@ -189,7 +189,7 @@ DeepSeek 对话导入由 `packages/dsh_client/lib/src/deepseek_import_api.dart` 
 | **会话列表、搜索与安全删除** | `app/lib/ui/shell/sessions_drawer.dart`、`app/lib/ui/shell/session_search_page.dart`、`app/lib/ui/session/`、`app/lib/ui/replay/` | `app/lib/state/sessions_state.dart`、`app/lib/state/session_deletion_state.dart`、`app/lib/state/session_export.dart`、`app/lib/state/session_search.dart` | `packages/dsh_client/lib/src/session_deletion_api.dart`、`runtime/bridge/dsh-go-bridge/lib/session-deletion.js`、`runtime/patches/dsh-session-persistence-jsonl.diff` | 删除前必先读 `/sessions/deletion` `supported:true`；各包删除接缝须与 `runtime/session-deletion/core.mjs` 一起安装 | `node --test runtime/tests/*deletion*.test.mjs` + `(cd packages/dsh_client && dart test)` |
 | **冷会话标题与投影刷新** | `app/lib/ui/shell/sessions_drawer.dart` | `runtime/patches/dsh-api-session-controller.diff`、`runtime/patches/dsh-session-projection-cache.diff` | `runtime/patches/dsh-storage-domain.diff`、`runtime/patches/dsh-storage-json.diff` | 按记录刷新外部 checkpoint；缺失时只读 JSONL；继承删除读写围栏 | `DSH_PREFIX=<engine-prefix> node --test runtime/tests/title-projection-refresh.test.mjs`；`node runtime/tests/title-cache-stat-regression.mjs <engine-prefix>` |
 | **工具声明的历史查询与校验** | 引擎请求组装 | `runtime/patches/dsh-session-store.diff` | SessionData 状态与 Session surface | 多个 tool-addition 共用当前消息内索引；历史 header、首错顺序及删除准入保持 | `DSH_PREFIX=<engine-prefix> node --test runtime/tests/developer-header-cost.test.mjs runtime/tests/tool-history-lookup.test.mjs` |
-| **模型、供应商与引擎配置** | `app/lib/ui/providers/providers_page.dart`、`app/lib/ui/engine_settings/`、`app/lib/ui/settings/index/spots.dart`、`app/lib/ui/access/`、`app/lib/ui/account/`、`app/lib/ui/plugins/connectors_page.dart` + `app/lib/ui/plugins/mcp/`（自定义 MCP 服务器）+ `app/lib/ui/plugins/official_connectors.dart`（官方连接器）+ `app/lib/ui/plugins/connector_accounts.dart`（连接器账号） | `app/lib/state/providers_state.dart`、`app/lib/state/models_state.dart`、`app/lib/state/engine_settings_state.dart`、`app/lib/state/settings_state.dart`、`app/lib/state/provider_keys.dart`、`app/lib/state/custom_mcp_state.dart` | `packages/dsh_client/lib/src/providers_api.dart`、`packages/dsh_client/lib/src/engine_settings_api.dart`、`runtime/provider-discovery/`、`packages/dsh_client/lib/src/connectors_api.dart`、`packages/dsh_client/lib/src/custom_mcp_api.dart`、`packages/dsh_client/lib/src/mcp_servers_api.dart`、`packages/dsh_client/lib/src/account_notifications_api.dart` | 发现请求头补丁由 `runtime/provider-discovery/generate.py --prefix <npm前缀> --output <目录>` 以发布包为原像按包生成；密钥只走安全存储；设置标题与入口单一源在 `spots.dart` + `app/lib/ui/settings/index/settings_pages.dart` | `DSH_PREFIX=<已打补丁前缀> node --test runtime/tests/provider-discovery-headers.test.mjs` + `(cd app && flutter test test/settings/ test/providers/)`；`(cd packages/dsh_client && dart test test/mcp_management_api_test.dart)` + `(cd app && flutter test test/plugins/connectors_mcp_test.dart)`；`(cd packages/dsh_client && dart test test/account_notifications_api_test.dart)` |
+| **模型、供应商与引擎配置** | `app/lib/ui/providers/providers_page.dart`、`app/lib/ui/engine_settings/`、`app/lib/ui/settings/index/spots.dart`、`app/lib/ui/access/`、`app/lib/ui/account/`、`app/lib/ui/plugins/connectors_page.dart` + `app/lib/ui/plugins/mcp/`（自定义 MCP 服务器）+ `app/lib/ui/plugins/official_connectors.dart`（官方连接器）+ `app/lib/ui/plugins/connector_accounts.dart`（连接器账号）+ `app/lib/ui/plugins/mcp/mcp_host_server_form_page.dart`（主机设置里的 MCP 服务器）+ `app/lib/ui/plugins/mcp/mcp_server_advanced_page.dart`（自定义服务器的高级项，经 bridge 的 `mcp-server-*` 行例外） | `app/lib/state/providers_state.dart`、`app/lib/state/models_state.dart`、`app/lib/state/engine_settings_state.dart`、`app/lib/state/settings_state.dart`、`app/lib/state/provider_keys.dart`、`app/lib/state/custom_mcp_state.dart`、`app/lib/state/mcp_host_servers_state.dart` | `packages/dsh_client/lib/src/providers_api.dart`、`packages/dsh_client/lib/src/engine_settings_api.dart`、`runtime/provider-discovery/`、`packages/dsh_client/lib/src/connectors_api.dart`、`packages/dsh_client/lib/src/custom_mcp_api.dart`、`packages/dsh_client/lib/src/mcp_servers_api.dart`、`packages/dsh_client/lib/src/account_notifications_api.dart` | 发现请求头补丁由 `runtime/provider-discovery/generate.py --prefix <npm前缀> --output <目录>` 以发布包为原像按包生成；密钥只走安全存储；设置标题与入口单一源在 `spots.dart` + `app/lib/ui/settings/index/settings_pages.dart` | `DSH_PREFIX=<已打补丁前缀> node --test runtime/tests/provider-discovery-headers.test.mjs` + `(cd app && flutter test test/settings/ test/providers/)`；`(cd packages/dsh_client && dart test test/mcp_management_api_test.dart)` + `(cd app && flutter test test/plugins/connectors_mcp_test.dart)`；`(cd packages/dsh_client && dart test test/account_notifications_api_test.dart)` |
 | **技能目录与变更通知** | `app/lib/ui/features/skills_page.dart`、`app/lib/ui/chat/slash_palette.dart` | `app/lib/state/features_state.dart`、`app/lib/state/commands_state.dart` | `packages/dsh_client/lib/src/features_api.dart`、`runtime/patches/dsh-api-remotes.diff` | Host 转发已有的无参数 `skills/change`，SDK 以 `UnknownHostEvent` 保留；消费者按自己的会话重新读取 `skills/list` | `DSH_TEST_PREFIX=<engine-prefix> node --test runtime/tests/skill-catalog-remote-change.test.mjs` |
 | **计划模式与待决恢复** | 上游 `/plan` 命令、`exit_plan_mode` 工具 | `runtime/patches/dsh-plan-mode.diff` | 上游 PlanModeController、JSONL SessionData 与 projection cache | 只恢复成功命令的待决选择；失败命令保留此前选择，取消后不复活；提议步骤的策略、状态与工具保持一致 | `DSH_PREFIX=/path/to/isolated/0.3-prefix node --test runtime/tests/plan-pending-restore.test.mjs runtime/tests/plan-failed-command-pending.test.mjs` |
 | **输入投递、去重与恢复** | 上游 Session Remote 的 prompt / fork | `runtime/patches/dsh-agent-loop.diff`、`runtime/patches/dsh-api-session-controller.diff` | 原生 receipt、SessionData / JSONL 与 AgentLoop claim | 首次入队即确认接收；失败后保留未入模输入，同 ID 重试只确认；fork 的父输入不占子会话请求 ID | `DSH_PREFIX=/path/to/isolated/0.3-prefix node --test runtime/tests/input-receipts-native.test.mjs` |
@@ -299,6 +299,7 @@ DeepSeek 对话导入由 `packages/dsh_client/lib/src/deepseek_import_api.dart` 
   - [`docs/design/delta-update.md`](design/delta-update.md) — Android 增量更新包与自更新安装校验
   - [`docs/design/usage-metrics.md`](design/usage-metrics.md) — 匿名使用统计日账本与 Worker 上报报表
 
+
 ## DSH AI Platform 扩展层（按《项目开发规划.md》）
 
 本节描述在 DSH Go 之上新增的平台能力，模块边界与规划第四章一致。
@@ -318,34 +319,20 @@ DSH AI PLATFORM（单一 APK）
 │   ├── linux/DebianInstaller      Debian 13 RootFS 校验 + staging + 原子切换
 │   ├── linux/LinuxSessionManager  双模式会话（PRoot / CHROOT）
 │   ├── linux/LinuxRootHelper      受控 su app_process 服务（白名单协议）
-│   ├── linux/LinuxDesktopManager  X11 + XFCE 生命周期
+│   ├── linux/LinuxDesktopManager  Xvfb + XFCE 生命周期与截屏流
 │   ├── linux/LinuxPackageManager  APT 与 .desktop
 │   └── runtime/RuntimeController  既有 PRoot/direct/tawcroot（保持不动）
 ├── Node 运行时（runtime/）
-│   ├── linux/   runtime-policy / tool-catalog / executor / tools / session / packages / box64
+│   ├── linux/   runtime-policy / tool-catalog / executor / tools / session / packages / box64 / plugin
 │   ├── teams/   team-engine / native-orchestrator / crewai-adapter / camel-adapter
-│   └── mcp/     mcp-server / mcp-client / registry
+│   └── mcp/     registry / tools-registry / jsonrpc / mcp-server / mcp-client
 └── 数据（应用私有目录）
     └── files/linux/{debian13/rootfs,sessions,logs,snapshots,config}
 ```
 
-### 关键数据流
-
-1. **Linux 会话**：Flutter `linux_state.dart` → `MethodChannel dsh/linux` → `LinuxPlugin` → `LinuxCapabilities` 判定 → `LinuxSessionManager`（PRoot 用既有 `libproot.so` argv；CHROOT 经 `LinuxRootHelper` 白名单协议）→ 进程状态经 `EventChannel dsh/linux/events` 回传。
-2. **Agent 操作 Linux**：Agent 调工具 `linux.exec` 等 → `runtime/linux/tools.mjs` 的注册处理器 → 参数 schema 校验 + 客体路径检查 → `executor.mjs` 经会话启动器执行 → 返回 stdout/exitCode。
-3. **MCP**：`runtime/mcp/registry.mjs` 与 `runtime/mcp/tools-registry.mjs` 统一工具元数据、权限与日志；Python MCP SDK 在客体内经 stdio 与宿主桥接。
-4. **BOT 团队**：UI → `TeamEngine` 接口 → 默认 `native-orchestrator`（复用现有子代理/工具系统），客体安装 CrewAI 后切到 `crewai-adapter`；状态与历史持久化到应用私有目录。
-5. **RootFS 安装**：`DebianInstaller` 校验 `runtime/rootfs/debian13.json` 的 sha256 与结构 → staging 解压 → 校验 → 原子改名 → 记录版本与日志；失败清理 staging，不覆盖现有 Ubuntu runtime。
-
 ### 权限模型
 
-- `LinuxRootHelper` 固定操作：`probe`、`startSession`、`stopSession`、`cleanupMounts`；rootfs 必须在应用私有目录，mount 逐项白名单（同 `checkHostBind`）。
+- `LinuxRootHelper` 固定操作：`probe`、`runCommand`；rootfs 必须在应用私有目录，mount 逐项白名单（同 `checkHostBind`）。
 - 禁止：`setenforce 0`、写 system/vendor/boot/recovery、刷内核、任意宿主 shell。
 - Agent/MCP 不直接访问 Root Helper；统一走工具注册中心与权限检查；调用写审计日志（脱敏）。
 - 默认不挂共享存储与块设备；CHROOT 隔离条件不满足时降级 PRoot 并显示原因。
-
-### 测试与验证边界
-
-- 本机：`node --test runtime/linux/*.test.mjs`、`node runtime/linux/devcheck.mjs`、`python3 tools/test_rootfs_audit.py`。
-- 云构建：`yq-ui/dsh-ai-platform@main` 的 `.github/workflows/build-apk.yml`。
-- 真机：经 android shell（root）在应用私有目录验证 Debian RootFS、PRoot/CHROOT 会话与桌面服务。

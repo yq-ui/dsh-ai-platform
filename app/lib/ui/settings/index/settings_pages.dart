@@ -46,14 +46,14 @@ import '../voice_settings_page.dart';
 import 'spot_anchor.dart';
 import 'spots.dart';
 import '../../linux/linux_workbench_page.dart';
-import '../../mcp/mcp_tools_page.dart';
-import '../../teams/team_presets_page.dart';
 import '../../linux/linux_desktop_page.dart';
 import '../../linux/linux_software_page.dart';
 import '../../linux/linux_graphics_settings_page.dart';
 import '../../linux/linux_logs_page.dart';
 import '../../linux/linux_permissions_page.dart';
 import '../../linux/linux_snapshot_page.dart';
+import '../../mcp/mcp_tools_page.dart';
+import '../../teams/team_presets_page.dart';
 
 export 'spots.dart';
 
@@ -79,14 +79,14 @@ Widget settingsPage(SettingsPageId id, {String? sessionId}) => switch (id) {
   SettingsPageId.systemActions => const SystemActionsPage(),
   SettingsPageId.linuxEnvironment => const LinuxEnvironmentPage(),
   SettingsPageId.linuxWorkbench => const LinuxWorkbenchPage(),
-  SettingsPageId.mcpTools => const McpToolsPage(),
-  SettingsPageId.teamPresets => const TeamPresetsPage(),
   SettingsPageId.linuxDesktop => const LinuxDesktopPage(),
   SettingsPageId.linuxSoftware => const LinuxSoftwarePage(),
   SettingsPageId.linuxGraphics => const LinuxGraphicsSettingsPage(),
   SettingsPageId.linuxLogs => const LinuxLogsPage(),
   SettingsPageId.linuxPermissions => const LinuxPermissionsPage(),
   SettingsPageId.linuxSnapshots => const LinuxSnapshotPage(),
+  SettingsPageId.mcpTools => const McpToolsPage(),
+  SettingsPageId.teamPresets => const TeamPresetsPage(),
   SettingsPageId.engine => const EngineScreen(),
   SettingsPageId.background => const BackgroundGuidePage(),
   SettingsPageId.systemAccess => const SystemAccessPage(),
