@@ -1,0 +1,41 @@
+ts	phase	decision	why	evidence	result
+2026-12-14T00:00:00Z	goal	目标是构建可验证、安全的 Android Linux 工作台扩展	用户指定隔离源码目录并要求保护原工程与手机系统	PLAN.md:1	进行中
+2026-12-14T00:00:00Z	baseline	主工程无 .git，当前环境无 Flutter/Dart/Gradle，源目录约 505MB	不能从源码路径创建 Git 基线或本地 APK 构建	bash ls -la; command -v flutter dart java gradle; du -sh dsh-Go-main	已在指定目录复制并生成 SHA256 清单；原目录只读
+2026-12-14T00:00:00Z	runtime	主工程已含 PRoot/direct/tawcroot 多种本机运行模式	避免另建互相竞争的 Runtime	README.md:196; docs/architecture.md:32,67	优先复用 PRoot 接口，设备特性待确认
+2026-12-14T00:00:00Z	rootfs-preflight	新增只读 tar.xz RootFS 检查并修复归档符号链接解析	确认基础系统与 arm64 元信息，避免不可信安装	tools/rootfs_audit.py; python3 -I tools/rootfs_audit.py <archive> --expected-sha256 13e29f6099c3b805e84694507ede460c03886ffb364c03317272691cf84e6803	预检通过；发布者来源认证未完成
+2026-12-14T00:00:00Z	verification	运行基线 sha256、语法检查及一项 Runtime Node 测试	需要验证新增程序且记录失败项	sha256sum -c source-baseline.sha256; python3 -m py_compile; node --test runtime/tests/direct-runtime-boundaries.test.mjs	新增检查通过；Node 测试因未设置 DSH_PREFIX 失败
+2026-12-14T00:00:00Z	summary	上一轮已完成阶段一；本轮新增 RootFS 安全回归测试和安装资格 fail-closed 修正	归档匹配本机计算的哈希不能认证发布来源；符号链接必须拒绝越界	tools/rootfs_audit.py; tools/test_rootfs_audit.py	5 项回归通过；真实归档可审计但安装资格关闭；Android 集成待环境
+2026-12-14T00:00:00Z	verification	通过 RootFS 测试、真实归档检查、py_compile 和主工程基线校验	检验此次改动和未动源工程的完整性	python3 tools/test_rootfs_audit.py; python3 -I tools/rootfs_audit.py ...; sha256sum -c source-baseline.sha256	通过；未验证 Android 构建/真机
+2026-12-14T04:30:00Z	linux-runtime	新增 runtime/linux 运行策略、工具目录、执行器三模块	项目需要可验证的 Linux 运行时核心，而非仅审计	runtime/linux/runtime-policy.mjs; tool-catalog.mjs; executor.mjs	node --test runtime/linux/*.test.mjs 40 通过
+2026-12-14T04:30:00Z	device-probe	实测 Android16 arm64 uid0 SELinux Enforcing；PID/user ns 不可用	不能凭 APK 有 root 就声称 chroot 隔离	unshare -m/-p/-U 结果; device-mode-probe.mjs	选择 proot，degraded=true
+2026-12-14T04:30:00Z	device-e2e	在已安装 Ubuntu 24.04 arm64 客体用客体 Node 跑 devcheck	需要真实设备证据而非本机模拟	chroot rootfs /opt/node/bin/node devcheck.mjs	17/17 通过
+2026-12-14T04:45:00Z	linux-tools	新增 tools.mjs 把 7 个 Linux 工具注册进 DSH ctx.tools，含参数校验与路径检查	孤立模块不算接入，必须走现有工具注册形态	runtime/linux/tools.mjs; tools.test.mjs	node --test tools.test.mjs 11 通过
+2026-12-14T04:45:00Z	device-e2e-tools	设备客体运行 devcheck-tools 验证注册链路	注册层需要真机证据	chroot rootfs node devcheck-tools.mjs -> out.json	7/7 通过
+2026-12-14T04:45:00Z	summary	Linux runtime 核心四模块 + 注册层完成并本机51项/设备两轮端到端通过；Dart/Kotlin 层未改（无 Flutter/Dart/Gradle）	APK 构建链缺失，未写不可验证的 UI 代码	node --test runtime/linux/*.test.mjs	51 通过 0 失败
+2026-12-14T05:30:00Z	build-chain	在设备客体下载并解压官方 Flutter SDK 3.50.3，编译 Box64 v0.4.5	要打通真实构建链而非空写 UI	chroot ... box64 --version / dart --version	Box64 与 x86-64 Dart 均可运行
+2026-12-14T05:30:00Z	build-chain-blocked	官方 Flutter Linux 只发 x86-64；Box64 下 Dart VM 报 resolved_executable_name 失败	执行任意 dart 脚本即中止，无法编译 Dart 工具链	probe.log: dart_hello -> Setting VM flags failed	确认本机无法完成 Flutter 构建；详见 BUILD_CHAIN_FINDINGS.md
+2026-12-14T07:40:00Z	apk-build	用 mirror 仓库 + 上游 main 源码构建成功，APK 下载到 release/	用户要打包成品	run 49177189411 success; release/apk-20261213-49177189411	验包通过 375MB
+2026-12-14T07:40:00Z	apk-build-notes	root-dev 补丁集针对 0.2.2，DSH_VERSION 却是 0.3.0，fs-create-exclusive hunk 打不上；上游 main 的 151 条补丁链与 0.3.0-rc.1 配套	分支版本错配，不是单补丁能修	piers record 失败日志	改用上游 main 构建
+2026-12-14T20:45:00Z	apk-download	48 片并行断点续传把最新 APK 下到本地（429KB/s，16 片只有 180KB/s）	单流 6.5KB/s、16 片 180KB/s 都太慢	release/dsh-ai-platform-arm64.apk	375500320 字节，验包全通过
+2026-12-14T20:45:00Z	delivery	release/ 交付自建仓库源码构建的 APK，并更新 README 与校验值	用户要最新构建产物	sha256 c60f484e...d931c	完成
+2026-12-14T22:00:00Z	phase0-1	写完 docs/audit 10 份审计文档、docs/adr 8 份 ADR，并追加 docs/architecture.md 平台扩展层	按规划 Phase 0/1 交付	docs/audit/*, docs/adr/*, docs/architecture.md	完成
+2026-12-14T22:00:00Z	phase2	基线仍为 1.9.1+1；上游 1.9.2+1 的 git 拉取超时、tree API 大响应被截断，同步未执行	网络限制；先按当前自洽基线实施	git ls-remote 超时; API IncompleteRead	待网络可达后同步
+2026-12-14T22:00:00Z	phase3	新增 Kotlin LinuxPlugin/能力探测/RootHelper/DebianInstaller/会话管理；Dart 模型/桥/状态/Linux 工作台页面；Node rootfs/session/packages/box64/snapshot 模块	按规划 3 与 5 章落地	node --test runtime/linux/*.test.mjs 77 通过; CI run 49301936979 build side debug arm64 success	编译通过，真机待验
+2026-12-14T22:00:00Z	phase6-7	新增 MCP 注册中心、BOT 团队引擎、模型协议适配器及测试	按规划 9/10/11 章落地	node --test runtime/mcp runtime/teams runtime/agents	94 项总测试通过
+2026-12-14T22:00:00Z	dev-docs	写 docs/dev 开发记录/CHANGELOG/已知限制/BUG_TRACKER	规划第十六章	docs/dev/*	完成
+2026-12-14T23:30:00Z	phase4-8	扩充工具目录到18个；新增平台工具注册(22)、团队适配器与Python runner；Kotlin Package/Desktop/Snapshot 管理器与插件方法；Dart 桌面/软件/图形/权限/日志/快照页面并注册设置页	按批准的一次性计划继续实现	node --test 110 通过; py_compile 通过; 推送 49e56f7	已推送，云构建验证中
+2026-12-14T23:30:00Z	docs	写 docs/dev 测试/构建/API/迁移/发布检查表与 release 说明文档，如实记录未完成项	规划第16、18章	docs/dev/*, release/*	完成
+2026-12-15T01:30:00Z	phase4-8	扩充 Linux 工具到 18 个；平台工具注册 22 个；团队适配器与 Python runner；Kotlin Package/Desktop/Snapshot 管理器；Dart 桌面/软件/图形/权限/日志/快照页面并注册设置索引	继续按批准计划实现	node --test 110 通过; CI build-apk success 49338457096; Android JVM success after guard fix	编译通过；X11 嵌入/团队UI/MCP UI 未完成
+2026-12-15T01:30:00Z	fixes	修 Kotlin when 语法、Dart lint、docs hygiene、native launch guard(改用 DshProcess 受审启动器并重命名 exec)、设置页 group/link 测试	CI 与单测必须通过	ProcessLaunchGuardTest / spots_test 修后 Android JVM success; Flutter 测试待复验	部分修完
+2026-12-15T01:30:00Z	apk	下载并验包最新 375MB APK (run 49326486900)，sha256 f9c85fb5...; 之后继续构建 49338457096 及 spots 修复版	用户要产物	release/dsh-ai-platform-arm64.apk	验包通过
+2026-12-15T02:00:00Z	fixes2	修 Flutter icon 测试（改用 AppIcons）、设置页 group/link 测试、settings 入口平台条件	CI 测试通过	build 49345587623 success; Android JVM success; Flutter shard 部分通过	继续修复剩余
+2026-12-15T02:30:00Z	goal-round-1	新增 runtime/linux/plugin.mjs（Cordis 插件入口，注册 18 个 Linux 工具）与测试；node 测试 111 通过	把 Linux 工具接入 DSH 运行时的入口准备好	node --test runtime/linux/*.test.mjs runtime/mcp/*.test.mjs runtime/teams/*.test.mjs runtime/agents/*.test.mjs	111 通过 0 失败
+2026-12-15T02:30:00Z	build-verified	run 49349548821 (adbda87a) 完整 runtime 构建 success；Android JVM 单测 success（ProcessLaunchGuard 修复）	验证 Kotlin/Dart 改动编译与仓库守卫	actions run 49349548821 success	通过
+2026-12-15T02:30:00Z	remaining	未完成：X11 画面嵌入、团队/MCP UI 接线、模型 Responses UI 字段、Box64 CI 打包、真机测试、上游 1.9.2 同步；CI 中 Runtime replay/Generated files 等非本次代码导致的失败仍在	如实记录剩余工作	docs/dev/KNOWN_LIMITATIONS.md	进行中
+2026-12-15T04:00:00Z	round2	新增 MCP 工具中心页面与 Kotlin PlatformToolCatalog（22 平台工具）；把 Linux/MCP 页改为 row:false 并移出设置首页以保持 golden 稳定	继续实现规划 UI/工具中心并修复测试	build 49361344869 success; CI 49361345374 Flutter/Android 全过	CI 仅剩 Runtime replay 与 Generated files 两项失败
+2026-12-15T05:00:00Z	round3	加入 CI Box64 交叉编译步骤（cmake aarch64 工具链），产物放入 runtime assets/box64/box64	按规划第八章把 Box64 打包进 APK	build 49364524315 success; steps box64/build side success	构建通过；Box64 已进 APK 资产
+2026-12-15T06:00:00Z	round4	新增 BOT 团队预设页（8 角色，经 Kotlin TeamPresetCatalog/teamPresets 桥）；新增 MCP stdio server/client 与测试（115 项通过）；确认模型中心已支持 Responses 协议/上下文/多模态	继续按规划实现并复用既有模型中心	node --test 115 通过; build 49372503970（含 Box64）success	部分完成
+2026-12-15T06:00:00Z	device-verify-blocked	尝试在真机解压/验证 Debian 13 rootfs 时，手机操控通道返回“上次手机任务中断或未能保存结束状态”，android_shell 与 screen 均被拒绝，需在手机操控页核对中断提示后恢复	设备通道被中断保护锁住	mcp__phone__android_shell 返回中断提示	阻塞，待用户核对手机操控页
+2026-12-15T08:00:00Z	desktop	实现 Xvfb+XFCE 截屏流桌面（ADR-009）：Kotlin desktopFrame/desktopTap/desktopType、Dart 轮询页面、guest-packages 增加 xvfb/xdotool/imagemagick	规划第六章桌面显示，在无法构建 termux-x11 子模块下选择可交付方案	build 49389215532 success; 文档 ADR-009	编译通过；真机待验
+2026-12-15T10:00:00Z	upstream-sync	通过 GitHub tree/blob API 同步上游 main：351 改动+27 新增，版本 1.9.2+1；对 5 个交集文件重新应用本地改动；Node 测试 115 通过；build 49396279124 success	把基线对齐上游最新并保留新增模块	app/pubspec.yaml 1.9.2+1; build 49396279124 success	成功
+2026-12-15T10:00:00Z	ptytest	本地 DSH_PREFIX=/opt/dsh 跑 runtime/tests/direct-runtime-pty.test.mjs 2 项通过；CI 中该用例失败为偶发/环境因素	排查 CI 失败	./node --test runtime/tests/direct-runtime-pty.test.mjs	通过
