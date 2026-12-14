@@ -89,6 +89,87 @@ export const linuxTools = Object.freeze([
       },
     },
   },
+  {
+    name: 'linux.remove',
+    write: true,
+    description: '卸载 Linux 客体软件包',
+    parameters: {
+      type: 'object', additionalProperties: false, required: ['packages'],
+      properties: { packages: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'string', minLength: 1 } } },
+    },
+  },
+  {
+    name: 'linux.files',
+    write: false,
+    description: '列出 Linux 客体目录（linux.files.list 的别名）',
+    parameters: { type: 'object', additionalProperties: false, required: ['path'], properties: { path: { type: 'string', pattern: '^/' } } },
+  },
+  {
+    name: 'linux.service',
+    write: true,
+    description: '管理 Linux 客体系统服务',
+    parameters: {
+      type: 'object', additionalProperties: false, required: ['action', 'service'],
+      properties: {
+        action: { type: 'string', enum: ['start', 'stop', 'restart', 'status'] },
+        service: { type: 'string', minLength: 1, maxLength: 128 },
+      },
+    },
+  },
+  {
+    name: 'linux.network',
+    write: false,
+    description: '查询 Linux 客体网络状态',
+    parameters: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  {
+    name: 'linux.desktop',
+    write: true,
+    description: '管理 Linux 图形桌面（start/stop/status）',
+    parameters: {
+      type: 'object', additionalProperties: false, required: ['action'],
+      properties: { action: { type: 'string', enum: ['start', 'stop', 'status'] } },
+    },
+  },
+  {
+    name: 'linux.window',
+    write: false,
+    description: '列出 Linux 桌面窗口',
+    parameters: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  {
+    name: 'linux.screenshot',
+    write: false,
+    description: '截取 Linux 桌面画面',
+    parameters: { type: 'object', additionalProperties: false, required: ['path'], properties: { path: { type: 'string', pattern: '^/' } } },
+  },
+  {
+    name: 'linux.clipboard',
+    write: true,
+    description: '读写 Linux 剪贴板',
+    parameters: {
+      type: 'object', additionalProperties: false,
+      properties: { get: { type: 'boolean' }, set: { type: 'string', maxLength: 65536 } },
+    },
+  },
+  {
+    name: 'linux.monitor',
+    write: false,
+    description: '查询 Linux 客体资源监控',
+    parameters: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  {
+    name: 'linux.snapshot',
+    write: false,
+    description: '创建 Linux RootFS 快照',
+    parameters: { type: 'object', additionalProperties: false, required: ['name'], properties: { name: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$' } } },
+  },
+  {
+    name: 'linux.restore',
+    write: true,
+    description: '恢复 Linux RootFS 快照',
+    parameters: { type: 'object', additionalProperties: false, required: ['name'], properties: { name: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$' } } },
+  },
 ]);
 
 const byName = new Map(linuxTools.map((tool) => [tool.name, tool]));

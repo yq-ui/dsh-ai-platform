@@ -28,10 +28,10 @@ test('构造器拒绝缺少 ctx.tools.register', () => {
   assert.throws(() => registerLinuxTools({ tools: {} }, {}), TypeError);
 });
 
-test('注册全部 7 个工具并带 schema', () => {
+test('注册全部 18 个工具并带 schema', () => {
   const { ctx, registered } = fakeCtx();
   registerLinuxTools(ctx, {});
-  assert.equal(registered.length, 7);
+  assert.equal(registered.length, 18);
   for (const definition of registered) {
     assert.equal(typeof definition.description, 'string');
     assert.equal(definition.parameters.type, 'object');
@@ -41,7 +41,7 @@ test('注册全部 7 个工具并带 schema', () => {
 test('返回的 dispose 可撤销全部注册', () => {
   const { ctx, registered } = fakeCtx();
   const dispose = registerLinuxTools(ctx, {});
-  assert.equal(registered.length, 7);
+  assert.equal(registered.length, 18);
   dispose();
   assert.equal(registered.length, 0);
 });

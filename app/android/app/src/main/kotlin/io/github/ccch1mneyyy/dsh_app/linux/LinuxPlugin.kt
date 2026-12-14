@@ -17,6 +17,8 @@ class LinuxPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel
     private lateinit var appContext: Context
     private lateinit var manager: LinuxSessionManager
     private lateinit var installer: DebianInstaller
+    private lateinit var desktop: LinuxDesktopManager
+    private lateinit var snapshots: LinuxSnapshotManager
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private var sink: EventChannel.EventSink? = null
@@ -25,6 +27,8 @@ class LinuxPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel
         appContext = binding.applicationContext
         manager = LinuxSessionManager(appContext)
         installer = DebianInstaller(appContext)
+        desktop = LinuxDesktopManager(manager)
+        snapshots = LinuxSnapshotManager(appContext, installer)
         methods = MethodChannel(binding.binaryMessenger, "dsh/linux").also { it.setMethodCallHandler(this) }
         events = EventChannel(binding.binaryMessenger, "dsh/linux/events").also { it.setStreamHandler(this) }
     }
@@ -57,6 +61,28 @@ class LinuxPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel
                     "sessionStatus" -> mapOf("ok" to true, "sessions" to manager.status())
                     "exec" -> manager.exec(call.argument<String>("session") ?: "", call.argument<String>("command") ?: "",
                         (call.argument<Number>("timeoutMs")?.toLong()) ?: 30_000L)
+                    "packages" -> {
+                        val plan = LinuxPackageManager.build(
+                            call.argument<String>("action") ?: "list",
+                            call.argument<List<String>>("packages") ?: emptyList(),
+                            call.argument<String>("term") ?: "",
+                        )
+                        if (plan["ok"] != true) plan else manager.exec(
+                            call.argument<String>("session") ?: "", plan["command"] as String,
+                            (call.argument<Number>("timeoutMs")?.toLong()) ?: 120_000L,
+                        )
+                    }
+                    "desktopStart" -> desktop.start(call.argument<String>("session") ?: "")
+                    "desktopStop" -> desktop.stop(call.argument<String>("session") ?: "")
+                    "desktopStatus" -> desktop.status(call.argument<String>("session") ?: "")
+                    "box64Status" -> {
+                        val r = manager.exec(call.argument<String>("session") ?: "", "command -v box64 && box64 --version 2>&1 | head -1", 10_000L)
+                        mapOf("ok" to r["ok"], "installed" to ((r["stdout"] as? String)?.contains("Box64") == true), "raw" to r)
+                    }
+                    "snapshot" -> snapshots.create(call.argument<String>("name") ?: "")
+                    "restore" -> snapshots.restore(call.argument<String>("name") ?: "")
+                    "snapshotList" -> mapOf("ok" to true, "snapshots" to snapshots.list())
+                    "logs" -> mapOf("ok" to true, "lines" to emptyList<Map<String, Any?>>())
                     else -> mapOf("ok" to false, "code" to "unknown_method")
                 }
             } catch (e: Exception) {

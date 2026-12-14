@@ -36,4 +36,25 @@ class LinuxBridge {
       {'session': session, 'command': command, 'timeoutMs': timeoutMs});
     return LinuxExecResult.fromMap(raw ?? const {});
   }
+
+  Future<Map<Object?, Object?>> desktopAction(String action, String session) async {
+    final raw = await _methods.invokeMapMethod<Object?, Object?>('desktop${action[0].toUpperCase()}${action.substring(1)}', {'session': session});
+    return raw ?? const {};
+  }
+
+  Future<Map<Object?, Object?>> packages(String session, String action, {List<String>? packages, String? term}) async {
+    final raw = await _methods.invokeMapMethod<Object?, Object?>('packages',
+      {'session': session, 'action': action, if (packages != null) 'packages': packages, if (term != null) 'term': term});
+    return raw ?? const {};
+  }
+
+  Future<Map<Object?, Object?>> box64Status(String session) async {
+    final raw = await _methods.invokeMapMethod<Object?, Object?>('box64Status', {'session': session});
+    return raw ?? const {};
+  }
+
+  Future<Map<Object?, Object?>> snapshot(String session, String name, {required bool create}) async {
+    final raw = await _methods.invokeMapMethod<Object?, Object?>(create ? 'snapshot' : 'restore', {'name': name});
+    return raw ?? const {};
+  }
 }

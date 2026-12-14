@@ -82,19 +82,41 @@ async function runTool(name, args, deps) {
     if (!deps.write) return fail('unavailable', 'write not configured');
     return deps.write(args);
   }
-  if (name === 'linux.files.list' || name === 'linux.process.list') {
+  if (name === 'linux.files.list' || name === 'linux.files' || name === 'linux.process.list') {
     const bad = args.path ? checkGuestPath(args.path) : null;
     if (bad) return fail(`path_${bad}`, args.path);
     if (!deps.list) return fail('unavailable', 'list not configured');
     return deps.list(args);
   }
-  if (name === 'linux.install') {
+  if (name === 'linux.install' || name === 'linux.remove') {
     if (!deps.executor) return fail('unavailable', 'executor not configured');
     const quoted = args.packages.map((p) => `'${String(p).replace(/'/g, `'\\''`)}'`).join(' ');
-    return deps.executor.run({ command: `DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ${quoted}` });
+    const verb = name === 'linux.install' ? 'install -y --no-install-recommends' : 'remove -y';
+    return deps.executor.run({ command: `DEBIAN_FRONTEND=noninteractive apt-get ${verb} ${quoted}` });
   }
-  if (name === 'linux.desktop.start') {
-    return fail('not_implemented', '图形桌面需要设备图形能力与独立图形服务，尚未接入');
+  if (name === 'linux.service') {
+    if (!deps.executor) return fail('unavailable', 'executor not configured');
+    if (!/^[A-Za-z0-9][A-Za-z0-9_.@-]{0,127}$/.test(args.service)) return fail('invalid_service', args.service);
+    return deps.executor.run({ command: `service ${args.service} ${args.action}` });
+  }
+  if (name === 'linux.network') {
+    if (!deps.executor) return fail('unavailable', 'executor not configured');
+    return deps.executor.run({ command: 'ip -o addr show 2>/dev/null || ifconfig 2>/dev/null' });
+  }
+  if (name === 'linux.monitor') {
+    if (!deps.executor) return fail('unavailable', 'executor not configured');
+    return deps.executor.run({ command: 'uptime; free -m 2>/dev/null; df -h / | tail -1' });
+  }
+  if (name === 'linux.desktop' || name === 'linux.desktop.start') {
+    if (args.action === 'status' && deps.desktopStatus) return deps.desktopStatus();
+    return fail('not_implemented', '图形桌面需要 Android 侧 LinuxDesktopManager 与 X11 服务');
+  }
+  if (name === 'linux.window' || name === 'linux.screenshot' || name === 'linux.clipboard') {
+    return fail('not_implemented', '需要 Android 图形桥接');
+  }
+  if (name === 'linux.snapshot' || name === 'linux.restore') {
+    if (!deps.snapshot) return fail('not_implemented', '快照管理器未接入');
+    return name === 'linux.snapshot' ? deps.snapshot.create(args.name) : deps.snapshot.restore(args.name);
   }
   return fail('unknown_tool', name);
 }
