@@ -90,6 +90,7 @@ enum SettingsPageId {
   linuxLogs,
   linuxPermissions,
   linuxSnapshots,
+  mcpTools,
   webSearch,
   media,
   plugins,
@@ -451,6 +452,12 @@ final _pages = <SettingsPageMeta>[
     freq: Freq.medium,
     links: const ['system-actions'],
     ohosOnly: true,
+  ),
+  SettingsPageMeta(
+    SettingsPageId.mcpTools,
+    title: (l) => 'MCP 工具中心',
+    group: _abilities,
+    keywords: (l) => l.searchKwLinux,
   ),
   SettingsPageMeta(
     SettingsPageId.linuxDesktop,

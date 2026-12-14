@@ -71,6 +71,7 @@ import 'settings_widgets.dart';
 import 'system_access_page.dart';
 import 'voice_settings_page.dart';
 import '../linux/linux_workbench_page.dart';
+import '../mcp/mcp_tools_page.dart';
 
 /// One hue per group on the hub: rows of a group share it.
 abstract final class SettingsHues {
@@ -221,6 +222,15 @@ class SettingsScreen extends ConsumerWidget {
                   MaterialPageRoute<void>(builder: (_) => const LinuxWorkbenchPage()),
                 ),
               ),
+            SettingsTile(
+              icon: AppIcons.tool,
+              tint: SettingsHues.abilities,
+              spot: SettingsIndex.entry(SettingsPageId.mcpTools),
+              title: 'MCP 工具中心',
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const McpToolsPage()),
+              ),
+            ),
             SettingsTile(
               icon: AppIcons.plugin,
               tint: SettingsHues.abilities,

@@ -46,6 +46,7 @@ import '../voice_settings_page.dart';
 import 'spot_anchor.dart';
 import 'spots.dart';
 import '../../linux/linux_workbench_page.dart';
+import '../../mcp/mcp_tools_page.dart';
 import '../../linux/linux_desktop_page.dart';
 import '../../linux/linux_software_page.dart';
 import '../../linux/linux_graphics_settings_page.dart';
@@ -77,6 +78,7 @@ Widget settingsPage(SettingsPageId id, {String? sessionId}) => switch (id) {
   SettingsPageId.systemActions => const SystemActionsPage(),
   SettingsPageId.linuxEnvironment => const LinuxEnvironmentPage(),
   SettingsPageId.linuxWorkbench => const LinuxWorkbenchPage(),
+  SettingsPageId.mcpTools => const McpToolsPage(),
   SettingsPageId.linuxDesktop => const LinuxDesktopPage(),
   SettingsPageId.linuxSoftware => const LinuxSoftwarePage(),
   SettingsPageId.linuxGraphics => const LinuxGraphicsSettingsPage(),

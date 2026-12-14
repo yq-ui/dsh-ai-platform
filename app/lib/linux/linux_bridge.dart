@@ -57,4 +57,11 @@ class LinuxBridge {
     final raw = await _methods.invokeMapMethod<Object?, Object?>(create ? 'snapshot' : 'restore', {'name': name});
     return raw ?? const {};
   }
+
+  Future<List<Map<String, String>>> platformTools() async {
+    final raw = await _methods.invokeMapMethod<Object?, Object?>('platformTools');
+    final list = raw?['tools'];
+    if (list is! List) return const [];
+    return [for (final item in list) if (item is Map) {'id': '${item['id']}', 'name': '${item['name']}'}];
+  }
 }

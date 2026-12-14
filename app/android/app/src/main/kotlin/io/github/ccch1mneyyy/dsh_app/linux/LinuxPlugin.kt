@@ -83,6 +83,7 @@ class LinuxPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel
                     "restore" -> snapshots.restore(call.argument<String>("name") ?: "")
                     "snapshotList" -> mapOf("ok" to true, "snapshots" to snapshots.list())
                     "logs" -> mapOf("ok" to true, "lines" to emptyList<Map<String, Any?>>())
+                    "platformTools" -> mapOf("ok" to true, "tools" to PlatformToolCatalog.tools)
                     else -> mapOf("ok" to false, "code" to "unknown_method")
                 }
             } catch (e: Exception) {
