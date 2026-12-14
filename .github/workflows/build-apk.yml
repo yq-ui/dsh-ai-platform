@@ -148,6 +148,21 @@ jobs:
       - name: build bundled runtime (arm64)
         if: ${{ inputs.runtime }}
         run: bash runtime/build-runtime.sh arm64-v8a
+      - name: build box64 (aarch64 cross-compile)
+        if: ${{ inputs.runtime }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
+          git clone --depth 1 https://github.com/ptitSeb/box64.git /tmp/box64
+          cmake -S /tmp/box64 -B /tmp/box64/build \
+            -DARM64=ON -DCMAKE_BUILD_TYPE=Release -DNOGIT=ON \
+            -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=aarch64 \
+            -DCMAKE_C_COMPILER=aarch64-linux-gnu-gcc -DCMAKE_CXX_COMPILER=aarch64-linux-gnu-g++
+          cmake --build /tmp/box64/build -j"$(nproc)"
+          mkdir -p runtime/out/arm64-v8a/assets/runtime/box64
+          cp /tmp/box64/build/box64 runtime/out/arm64-v8a/assets/runtime/box64/box64
+          chmod 755 runtime/out/arm64-v8a/assets/runtime/box64/box64
+          file runtime/out/arm64-v8a/assets/runtime/box64/box64
       - name: mirror maven repositories
         run: |
           mkdir -p ~/.gradle/init.d
