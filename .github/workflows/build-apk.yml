@@ -148,10 +148,53 @@ jobs:
       - name: build bundled runtime (arm64)
         if: ${{ inputs.runtime }}
         run: bash runtime/build-runtime.sh arm64-v8a
+      - name: mirror maven repositories
+        run: |
+          mkdir -p ~/.gradle/init.d
+          python3 - <<'PYGRADLE'
+          import os, textwrap
+          os.makedirs(os.path.expanduser('~/.gradle/init.d'), exist_ok=True)
+          body = textwrap.dedent('''\
+          import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+          import org.gradle.api.initialization.Settings
+          import org.gradle.api.Project
+
+          def MIRRORS = [
+            'https://repo.maven.apache.org/maven2'    : 'https://maven.aliyun.com/repository/central',
+            'https://plugins.gradle.org/m2'          : 'https://maven.aliyun.com/repository/gradle-plugin',
+            'https://dl.google.com/dl/android/maven2': 'https://maven.aliyun.com/repository/google',
+          ]
+
+          def redirect = { repos ->
+            repos.withType(MavenArtifactRepository).configureEach { repo ->
+              def key = repo.url.toString().replaceAll('/+$', '')
+              def target = MIRRORS[key]
+              if (target != null) { repo.url = target }
+            }
+          }
+
+          beforeSettings { Settings settings ->
+            redirect(settings.pluginManagement.repositories)
+            redirect(settings.buildscript.repositories)
+            redirect(settings.repositories)
+          }
+
+          allprojects { Project project ->
+            redirect(project.buildscript.repositories)
+            redirect(project.repositories)
+          }
+          ''')
+          path = os.path.expanduser('~/.gradle/init.d/mirror.gradle')
+          open(path, 'w').write(body)
+          print('wrote', path, len(body), 'bytes')
+          PYGRADLE
       - name: build side debug arm64
         working-directory: app
         env:
           DSH_SIDE_BUILD: '1'
+          GRADLE_OPTS: >-
+            -Dorg.gradle.internal.repository.max.retries=8
+            -Dorg.gradle.internal.repository.initial.backoff=500
         run: flutter build apk --debug --flavor arm64 -t lib/main.dart
       - uses: actions/upload-artifact@v4
         with:
