@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../linux/linux_state.dart';
+import '../theme/app_icons.dart';
 
 /// Linux 工作台：能力探测、Debian RootFS 安装状态、会话启停与命令执行。
 class LinuxWorkbenchPage extends ConsumerStatefulWidget {
@@ -44,7 +45,7 @@ class _LinuxWorkbenchPageState extends ConsumerState<LinuxWorkbenchPage> {
           IconButton(
             tooltip: '刷新',
             onPressed: view.busy ? null : () => unawaited(controller.refresh()),
-            icon: const Icon(Icons.refresh),
+            icon: const Icon(AppIcons.refresh),
           ),
         ],
       ),
