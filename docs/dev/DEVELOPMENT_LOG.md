@@ -20,3 +20,6 @@
 ## 2026-12-15（续）
 - 桌面实现：Kotlin LinuxDesktopManager 改为 Xvfb+XFCE+截屏流+xdotool 输入；插件新增 desktopFrame/desktopTap/desktopType；Dart 桌面页轮询显示画面、触摸注入坐标、文本输入；guest-packages.sh 增加 xvfb/xdotool/imagemagick。ADR-009 记录该方案；build 49389215532 成功。
 - MCP stdio server/client 已加入（115 项测试通过）。
+
+## 2026-12-15（上游同步）
+- 用 GitHub tree/blob API 同步上游 main：351 个改动文件、27 个新增；保留本地 Linux/团队/MCP 新文件；对 5 个交集文件（DshFlutterEngine.kt、DshProcess.kt、settings_pages.dart、spots.dart、docs/architecture.md）重新应用本地改动。版本升到 1.9.2+1；本地 Node 测试 115 通过。

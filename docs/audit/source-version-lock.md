@@ -2,7 +2,7 @@
 
 | 组件 | 锁定值 | 来源 |
 |---|---|---|
-| 主工程版本 | `1.9.1+1`（待同步到上游 `1.9.2+1`，upstream head `99185ce486`，2026-12-14T12:27:11Z） | `app/pubspec.yaml`；GitHub API |
+| 主工程版本 | `1.9.2+1`（已从上游 main 同步：351 改动 + 27 新增，2026-12-15） | `app/pubspec.yaml` |
 | DSH 引擎 | `0.3.0-rc.1` | `runtime/build-runtime.sh:45` |
 | Node | `24.22.3` | `runtime/build-runtime.sh:46` |
 | Ubuntu 基础 | `24.04.5` | `runtime/build-runtime.sh:51` |
