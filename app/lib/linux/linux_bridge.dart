@@ -64,4 +64,9 @@ class LinuxBridge {
     if (list is! List) return const [];
     return [for (final item in list) if (item is Map) {'id': '${item['id']}', 'name': '${item['name']}'}];
   }
+
+  Future<Map<Object?, Object?>> installBox64() async {
+    final raw = await _methods.invokeMapMethod<Object?, Object?>('installBox64');
+    return raw ?? const {};
+  }
 }

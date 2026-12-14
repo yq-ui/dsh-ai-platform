@@ -75,6 +75,19 @@ class LinuxPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel
                     "desktopStart" -> desktop.start(call.argument<String>("session") ?: "")
                     "desktopStop" -> desktop.stop(call.argument<String>("session") ?: "")
                     "desktopStatus" -> desktop.status(call.argument<String>("session") ?: "")
+                    "installBox64" -> {
+                        val target = java.io.File(installer.rootfsDir, "usr/local/bin/box64")
+                        try {
+                            target.parentFile?.mkdirs()
+                            appContext.assets.open("runtime/box64/box64").use { input ->
+                                target.outputStream().use { output -> input.copyTo(output) }
+                            }
+                            target.setExecutable(true, false)
+                            mapOf("ok" to true, "path" to target.absolutePath)
+                        } catch (e: Exception) {
+                            mapOf("ok" to false, "code" to e.javaClass.simpleName)
+                        }
+                    }
                     "box64Status" -> {
                         val r = manager.runCommand(call.argument<String>("session") ?: "", "command -v box64 && box64 --version 2>&1 | head -1", 10_000L)
                         mapOf("ok" to r["ok"], "installed" to ((r["stdout"] as? String)?.contains("Box64") == true), "raw" to r)

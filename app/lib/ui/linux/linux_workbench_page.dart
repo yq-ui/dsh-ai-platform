@@ -118,6 +118,17 @@ class _LinuxWorkbenchPageState extends ConsumerState<LinuxWorkbenchPage> {
                       child: const Text('启动会话'),
                     ),
                     OutlinedButton(
+                      onPressed: view.busy ? null : () async {
+                        final r = await ref.read(linuxBridgeProvider).installBox64();
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                            content: Text(r['ok'] == true ? 'Box64 已安装到客体' : 'Box64 安装失败：${r['code']}'),
+                          ));
+                        }
+                      },
+                      child: const Text('安装 Box64'),
+                    ),
+                    OutlinedButton(
                       onPressed: view.session == null ? null : () => unawaited(controller.stop()),
                       child: const Text('停止'),
                     ),
