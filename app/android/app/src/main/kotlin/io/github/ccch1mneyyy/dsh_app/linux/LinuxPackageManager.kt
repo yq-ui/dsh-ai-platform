@@ -43,7 +43,7 @@ object LinuxPackageManager {
                 "Name" -> name = value
                 "Exec" -> exec = value
                 "Icon" -> icon = value
-                "Categories" -> categories.clear(); categories.addAll(value.split(";").filter { it.isNotEmpty() })
+                "Categories" -> { categories.clear(); categories.addAll(value.split(";").filter { it.isNotEmpty() }) }
                 "Terminal" -> terminal = value.equals("true", ignoreCase = true)
                 "Type" -> type = value
             }
