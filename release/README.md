@@ -3,12 +3,12 @@
 | 项 | 值 |
 |---|---|
 | 文件 | `dsh-ai-platform-arm64.apk` |
-| 大小 | 383,868,762 字节 |
-| SHA-256 | `97f0b7ea1792deabb060f5893511e0d2cd9ca92ce601c7a1f9b21d0aa595dbce` |
+| 大小 | 383,869,145 字节 |
+| SHA-256 | `721c08473670dcbce543fe93fd760e50a68ec2652b28c0e9f12dd41318af0740` |
 | 包名 | `io.github.ccch1mneyyy.dsh_app.test`（side 版，可与正式版并存，数据独立） |
 | 版本 | 1.9.2+1，minSdk 26，targetSdk 28，arm64-v8a |
 | 签名 | Android Debug |
-| 构建 | GitHub Actions run `49396279124`（源码 `yq-ui/dsh-ai-platform`，已同步上游 1.9.2 main） |
+| 构建 | GitHub Actions run `49406620587`（源码 `yq-ui/dsh-ai-platform@8efb82e5`，项目根已调整为 `平台源码/`） |
 | 内容 | Linux 运行时（Ubuntu 24.04 PRoot）、proot 4 件套、Box64（`assets/runtime/box64/box64`）、Linux 工作台/桌面/软件中心/快照/图形设置/权限/日志页、MCP 工具中心、BOT 团队预设页 |
 
 验包：runtime manifest、rootfs 归档、4 个 proot `.so` 全部存在；side 包名正确。
