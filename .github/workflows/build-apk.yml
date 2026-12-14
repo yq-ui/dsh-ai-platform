@@ -175,8 +175,8 @@ jobs:
 
           beforeSettings { Settings settings ->
             redirect(settings.pluginManagement.repositories)
+            redirect(settings.dependencyResolutionManagement.repositories)
             redirect(settings.buildscript.repositories)
-            redirect(settings.repositories)
           }
 
           allprojects { Project project ->
