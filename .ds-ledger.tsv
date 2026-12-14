@@ -39,3 +39,7 @@ ts	phase	decision	why	evidence	result
 2026-12-15T08:00:00Z	desktop	实现 Xvfb+XFCE 截屏流桌面（ADR-009）：Kotlin desktopFrame/desktopTap/desktopType、Dart 轮询页面、guest-packages 增加 xvfb/xdotool/imagemagick	规划第六章桌面显示，在无法构建 termux-x11 子模块下选择可交付方案	build 49389215532 success; 文档 ADR-009	编译通过；真机待验
 2026-12-15T10:00:00Z	upstream-sync	通过 GitHub tree/blob API 同步上游 main：351 改动+27 新增，版本 1.9.2+1；对 5 个交集文件重新应用本地改动；Node 测试 115 通过；build 49396279124 success	把基线对齐上游最新并保留新增模块	app/pubspec.yaml 1.9.2+1; build 49396279124 success	成功
 2026-12-15T10:00:00Z	ptytest	本地 DSH_PREFIX=/opt/dsh 跑 runtime/tests/direct-runtime-pty.test.mjs 2 项通过；CI 中该用例失败为偶发/环境因素	排查 CI 失败	./node --test runtime/tests/direct-runtime-pty.test.mjs	通过
+2026-12-15T11:00:00Z	restructure	把 dsh-Go-main 全部内容（含 .git/.github/app/runtime/docs）提升到 平台源码 根目录，平台文档移入 docs/platform，push_all.py 移入 tools；后续修改都在 平台源码 根
+	用户要求该目录为整个项目源码根
+	git d0db390；node 测试 115 通过；docs hygiene OK
+	已推送
