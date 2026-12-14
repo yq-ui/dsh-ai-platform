@@ -16,3 +16,7 @@
 - 新增 `runtime/linux/plugin.mjs` Cordis 插件入口与测试；Node 测试 111 项通过。
 - run 49349548821 完整构建成功；Android JVM 单测通过（修复 native launch guard）。
 - 未完成项记录在 KNOWN_LIMITATIONS.md。
+
+## 2026-12-15（续）
+- 桌面实现：Kotlin LinuxDesktopManager 改为 Xvfb+XFCE+截屏流+xdotool 输入；插件新增 desktopFrame/desktopTap/desktopType；Dart 桌面页轮询显示画面、触摸注入坐标、文本输入；guest-packages.sh 增加 xvfb/xdotool/imagemagick。ADR-009 记录该方案；build 49389215532 成功。
+- MCP stdio server/client 已加入（115 项测试通过）。
