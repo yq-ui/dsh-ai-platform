@@ -91,6 +91,7 @@ enum SettingsPageId {
   linuxPermissions,
   linuxSnapshots,
   mcpTools,
+  teamPresets,
   webSearch,
   media,
   plugins,
@@ -452,6 +453,13 @@ final _pages = <SettingsPageMeta>[
     freq: Freq.medium,
     links: const ['system-actions'],
     ohosOnly: true,
+  ),
+  SettingsPageMeta(
+    SettingsPageId.teamPresets,
+    title: (l) => 'BOT 团队',
+    group: _abilities,
+    keywords: (l) => l.searchKwLinux,
+    row: false,
   ),
   SettingsPageMeta(
     SettingsPageId.mcpTools,

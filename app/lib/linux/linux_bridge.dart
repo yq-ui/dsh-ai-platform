@@ -69,4 +69,11 @@ class LinuxBridge {
     final raw = await _methods.invokeMapMethod<Object?, Object?>('installBox64');
     return raw ?? const {};
   }
+
+  Future<List<Map<String, String>>> teamPresets() async {
+    final raw = await _methods.invokeMapMethod<Object?, Object?>('teamPresets');
+    final list = raw?['roles'];
+    if (list is! List) return const [];
+    return [for (final item in list) if (item is Map) {'id': '${item['id']}', 'name': '${item['name']}'}];
+  }
 }

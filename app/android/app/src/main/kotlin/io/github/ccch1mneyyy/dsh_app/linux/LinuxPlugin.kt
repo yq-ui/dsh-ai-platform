@@ -97,6 +97,7 @@ class LinuxPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel
                     "snapshotList" -> mapOf("ok" to true, "snapshots" to snapshots.list())
                     "logs" -> mapOf("ok" to true, "lines" to emptyList<Map<String, Any?>>())
                     "platformTools" -> mapOf("ok" to true, "tools" to PlatformToolCatalog.tools)
+                    "teamPresets" -> mapOf("ok" to true, "roles" to TeamPresetCatalog.roles)
                     else -> mapOf("ok" to false, "code" to "unknown_method")
                 }
             } catch (e: Exception) {
