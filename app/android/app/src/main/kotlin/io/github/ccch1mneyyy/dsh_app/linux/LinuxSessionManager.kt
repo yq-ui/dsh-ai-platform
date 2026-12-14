@@ -1,0 +1,133 @@
+package io.github.ccch1mneyyy.dsh_app.linux
+
+import android.content.Context
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+
+data class LinuxSession(
+    val id: String,
+    val mode: String,
+    val rootfs: String,
+    val state: String,
+)
+
+/** Linux 客体会话：PRoot 直接起进程，CHROOT 经受控 RootHelper。 */
+class LinuxSessionManager(private val context: Context) {
+    private val helper = LinuxRootHelper(context)
+    private val sessions = ConcurrentHashMap<String, LinuxSession>()
+    private val tmpDir: File get() = File(context.cacheDir, "linux-tmp").also { it.mkdirs() }
+
+    fun capabilities(rootfs: String? = null): Map<String, Any?> {
+        val local = LinuxCapabilitiesProbe.local(context)
+        val probe = helper.probe() ?: return local.toMap() + mapOf("rootError" to "helper_unavailable")
+        var chrootWorks = false
+        if (probe.optInt("uid", -1) == 0 && rootfs != null && File(rootfs, "bin/sh").isFile) {
+            val test = helper.exec(rootfs, listOf("/bin/sh", "-c", "uname -m"), 8_000)
+            chrootWorks = test != null && test.optBoolean("ok") && test.optString("stdout").trim() == "aarch64"
+        }
+        val caps = local.copy(
+            rootAvailable = probe.optInt("uid", -1) == 0,
+            selinuxEnforcing = probe.optBoolean("selinuxEnforcing", local.selinuxEnforcing),
+            mountNamespaceIsolated = probe.optBoolean("mountNamespaceIsolated"),
+            pidNamespaceAvailable = probe.optBoolean("pidNamespaceAvailable"),
+            userNamespaceAvailable = probe.optBoolean("userNamespaceAvailable"),
+            chrootExecWorks = chrootWorks,
+        )
+        return caps.toMap() + mapOf("selectedMode" to caps.selectedMode())
+    }
+
+    fun start(requestedMode: String, rootfs: String): Map<String, Any?> {
+        val root = File(rootfs).canonicalFile
+        if (!root.isDirectory || !root.path.startsWith(context.filesDir.canonicalPath) || root.path.contains("..")) {
+            return mapOf("ok" to false, "code" to "invalid_rootfs")
+        }
+        val mode = when (requestedMode) {
+            "proot" -> "proot"
+            "chroot" -> "chroot"
+            "auto" -> capabilities(root.path)["selectedMode"] as? String ?: "proot"
+            else -> return mapOf("ok" to false, "code" to "invalid_mode")
+        }
+        if (mode == "chroot") {
+            val caps = capabilities(root.path)
+            if (caps["rootAvailable"] != true) return mapOf("ok" to false, "code" to "no_root")
+        }
+        val id = "s_" + UUID.randomUUID().toString().take(8)
+        sessions[id] = LinuxSession(id, mode, root.path, "running")
+        return mapOf("ok" to true, "session" to id, "mode" to mode, "rootfs" to root.path)
+    }
+
+    fun stop(id: String): Map<String, Any?> {
+        val session = sessions.remove(id) ?: return mapOf("ok" to false, "code" to "unknown_session")
+        return mapOf("ok" to true, "session" to id, "mode" to session.mode)
+    }
+
+    fun status(): List<Map<String, Any?>> = sessions.values.map {
+        mapOf("id" to it.id, "mode" to it.mode, "rootfs" to it.rootfs, "state" to it.state)
+    }
+
+    fun exec(id: String, command: String, timeoutMs: Long = 30_000L): Map<String, Any?> {
+        val session = sessions[id] ?: return mapOf("ok" to false, "code" to "unknown_session")
+        if (command.isEmpty() || command.length > 8192) return mapOf("ok" to false, "code" to "bad_command")
+        val timeout = timeoutMs.coerceIn(1_000L, 640_000L)
+        return if (session.mode == "chroot") {
+            val response: JSONObject? = helper.exec(session.rootfs, listOf("/bin/sh", "-c", command), timeout)
+            if (response == null) return mapOf("ok" to false, "code" to "helper_unavailable")
+            mapOf(
+                "ok" to response.optBoolean("ok"),
+                "exitCode" to response.optInt("exitCode", -1),
+                "stdout" to response.optString("stdout"),
+                "stderr" to response.optString("stderr"),
+                "timedOut" to response.optBoolean("timedOut"),
+            )
+        } else prootExec(session.rootfs, command, timeout)
+    }
+
+    private fun prootExec(rootfs: String, command: String, timeout: Long): Map<String, Any?> {
+        val native = context.applicationInfo.nativeLibraryDir
+        val root = File(rootfs)
+        val argv = mutableListOf(
+            "$native/libproot.so", "--kill-on-exit", "--link2symlink", "--sysvipc", "-L", "-0",
+            "--rootfs=$rootfs", "--cwd=/root",
+            "-b", "/dev", "-b", "/dev/urandom:/dev/random", "-b", "/proc",
+            "-b", "/proc/self/fd:/dev/fd", "-b", "/proc/self/fd/0:/dev/stdin",
+            "-b", "/proc/self/fd/1:/dev/stdout", "-b", "/proc/self/fd/2:/dev/stderr",
+            "-b", "/sys",
+            "-b", "${root.path}/var/lib/dsh-app/empty:/sys/fs/selinux",
+            "-b", "${root.path}/var/lib/dsh-app/shm:/dev/shm",
+            "/usr/bin/env", "-i", "HOME=/root", "USER=root", "LOGNAME=root", "SHELL=/bin/bash",
+            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "LANG=C.UTF-8", "TERM=xterm-256color", "TMPDIR=/tmp",
+            "/bin/sh", "-c", command,
+        )
+        return try {
+            val builder = ProcessBuilder(argv)
+            val env = builder.environment()
+            env["PROOT_LOADER"] = "$native/libproot-loader.so"
+            env["PROOT_TMP_DIR"] = tmpDir.absolutePath
+            env["PROOT_L2S_DIR"] = "${root.path}/root/.l2s"
+            env["LD_LIBRARY_PATH"] = native
+            val process = builder.start()
+            val out = StringBuilder(); val err = StringBuilder()
+            val t1 = Thread { process.inputStream.bufferedReader().use { it.forEachLine { l -> out.append(l).append('\n') } } }
+            val t2 = Thread { process.errorStream.bufferedReader().use { it.forEachLine { l -> err.append(l).append('\n') } } }
+            t1.isDaemon = true; t2.isDaemon = true; t1.start(); t2.start()
+            val finished = process.waitFor(timeout, TimeUnit.MILLISECONDS)
+            if (!finished) { process.destroyForcibly(); return mapOf("ok" to false, "code" to "timeout", "stdout" to out.toString().take(65536), "stderr" to err.toString().take(65536)) }
+            t1.join(1000); t2.join(1000)
+            mapOf(
+                "ok" to (process.exitValue() == 0), "exitCode" to process.exitValue(),
+                "stdout" to out.toString().take(65536), "stderr" to err.toString().take(65536),
+            )
+        } catch (e: Exception) {
+            mapOf("ok" to false, "code" to e.javaClass.simpleName)
+        }
+    }
+
+    fun close() {
+        helper.close()
+        sessions.clear()
+    }
+}

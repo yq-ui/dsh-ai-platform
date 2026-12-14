@@ -1,0 +1,68 @@
+package io.github.ccch1mneyyy.dsh_app.linux
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import io.flutter.embedding.engine.plugins.FlutterPlugin
+import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.util.concurrent.Executors
+
+/** Flutter 桥：MethodChannel `dsh/linux`、EventChannel `dsh/linux/events`。 */
+class LinuxPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
+    private lateinit var methods: MethodChannel
+    private lateinit var events: EventChannel
+    private lateinit var appContext: Context
+    private lateinit var manager: LinuxSessionManager
+    private lateinit var installer: DebianInstaller
+    private val worker = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
+    private var sink: EventChannel.EventSink? = null
+
+    override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        appContext = binding.applicationContext
+        manager = LinuxSessionManager(appContext)
+        installer = DebianInstaller(appContext)
+        methods = MethodChannel(binding.binaryMessenger, "dsh/linux").also { it.setMethodCallHandler(this) }
+        events = EventChannel(binding.binaryMessenger, "dsh/linux/events").also { it.setStreamHandler(this) }
+    }
+
+    override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        methods.setMethodCallHandler(null)
+        events.setStreamHandler(null)
+        manager.close()
+        worker.shutdownNow()
+    }
+
+    override fun onListen(arguments: Any?, events: EventChannel.EventSink?) { sink = events }
+    override fun onCancel(arguments: Any?) { sink = null }
+
+    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        worker.execute {
+            val reply: Map<String, Any?> = try {
+                when (call.method) {
+                    "capabilities" -> manager.capabilities(call.argument<String>("rootfs"))
+                    "rootfsStatus" -> installer.status()
+                    "installRootfs" -> {
+                        val archive = File(call.argument<String>("archive") ?: "")
+                        val r = installer.install(archive) { read, total ->
+                            main.post { sink?.success(mapOf("event" to "installProgress", "read" to read, "total" to total)) }
+                        }
+                        mapOf("ok" to r.ok, "code" to r.code, "rootfs" to r.rootfs)
+                    }
+                    "sessionStart" -> manager.start(call.argument<String>("mode") ?: "auto", call.argument<String>("rootfs") ?: "")
+                    "sessionStop" -> manager.stop(call.argument<String>("session") ?: "")
+                    "sessionStatus" -> mapOf("ok" to true, "sessions" to manager.status())
+                    "exec" -> manager.exec(call.argument<String>("session") ?: "", call.argument<String>("command") ?: "",
+                        (call.argument<Number>("timeoutMs")?.toLong()) ?: 30_000L)
+                    else -> mapOf("ok" to false, "code" to "unknown_method")
+                }
+            } catch (e: Exception) {
+                mapOf("ok" to false, "code" to e.javaClass.simpleName)
+            }
+            main.post { result.success(reply) }
+        }
+    }
+}

@@ -83,6 +83,7 @@ enum SettingsPageId {
   phoneUnlocks,
   systemActions,
   linuxEnvironment,
+  linuxWorkbench,
   webSearch,
   media,
   plugins,
@@ -444,6 +445,14 @@ final _pages = <SettingsPageMeta>[
     freq: Freq.medium,
     links: const ['system-actions'],
     ohosOnly: true,
+  ),
+  SettingsPageMeta(
+    SettingsPageId.linuxWorkbench,
+    title: (l) => l.linuxTitle,
+    group: _abilities,
+    keywords: (l) => l.searchKwLinux,
+    freq: Freq.low,
+    links: const ['linux'],
   ),
   SettingsPageMeta(
     SettingsPageId.linuxEnvironment,

@@ -298,3 +298,54 @@ DeepSeek 对话导入由 `packages/dsh_client/lib/src/deepseek_import_api.dart` 
   - [`docs/design/workshop.md`](design/workshop.md) — 创意工坊客户端与 Worker 接口设计
   - [`docs/design/delta-update.md`](design/delta-update.md) — Android 增量更新包与自更新安装校验
   - [`docs/design/usage-metrics.md`](design/usage-metrics.md) — 匿名使用统计日账本与 Worker 上报报表
+
+## DSH AI Platform 扩展层（按《项目开发规划.md》）
+
+本节描述在 DSH Go 之上新增的平台能力，模块边界与规划第四章一致。
+
+### 模块与依赖
+
+```
+DSH AI PLATFORM（单一 APK）
+├── Flutter UI（app/lib）
+│   ├── ui/linux/   Linux 工作台、发行版、终端、桌面、软件中心、图形设置、日志
+│   ├── ui/teams/   BOT 团队（成员、群聊、任务、执行轨迹、最终报告）
+│   ├── ui/mcp/     MCP 工具中心
+│   └── ui/shell/   三主页面（聊天/BOT 团队/Linux 工作台）与抽屉入口
+├── Android Kotlin 宿主（app/android）
+│   ├── linux/LinuxPlugin          MethodChannel dsh/linux + EventChannel dsh/linux/events
+│   ├── linux/LinuxCapabilities    能力探测（root/SELinux/namespace/chroot/GPU）
+│   ├── linux/DebianInstaller      Debian 13 RootFS 校验 + staging + 原子切换
+│   ├── linux/LinuxSessionManager  双模式会话（PRoot / CHROOT）
+│   ├── linux/LinuxRootHelper      受控 su app_process 服务（白名单协议）
+│   ├── linux/LinuxDesktopManager  X11 + XFCE 生命周期
+│   ├── linux/LinuxPackageManager  APT 与 .desktop
+│   └── runtime/RuntimeController  既有 PRoot/direct/tawcroot（保持不动）
+├── Node 运行时（runtime/）
+│   ├── linux/   runtime-policy / tool-catalog / executor / tools / session / packages / box64
+│   ├── teams/   team-engine / native-orchestrator / crewai-adapter / camel-adapter
+│   └── mcp/     mcp-server / mcp-client / registry
+└── 数据（应用私有目录）
+    └── files/linux/{debian13/rootfs,sessions,logs,snapshots,config}
+```
+
+### 关键数据流
+
+1. **Linux 会话**：Flutter `linux_state.dart` → `MethodChannel dsh/linux` → `LinuxPlugin` → `LinuxCapabilities` 判定 → `LinuxSessionManager`（PRoot 用既有 `libproot.so` argv；CHROOT 经 `LinuxRootHelper` 白名单协议）→ 进程状态经 `EventChannel dsh/linux/events` 回传。
+2. **Agent 操作 Linux**：Agent 调工具 `linux.exec` 等 → `runtime/linux/tools.mjs` 的注册处理器 → 参数 schema 校验 + 客体路径检查 → `executor.mjs` 经会话启动器执行 → 返回 stdout/exitCode。
+3. **MCP**：`runtime/mcp/registry` 统一工具元数据、权限与日志；Python MCP SDK 在客体内经 stdio 与宿主桥接。
+4. **BOT 团队**：UI → `TeamEngine` 接口 → 默认 `native-orchestrator`（复用现有子代理/工具系统），客体安装 CrewAI 后切到 `crewai-adapter`；状态与历史持久化到应用私有目录。
+5. **RootFS 安装**：`DebianInstaller` 校验 `runtime/rootfs/debian13.json` 的 sha256 与结构 → staging 解压 → 校验 → 原子改名 → 记录版本与日志；失败清理 staging，不覆盖现有 Ubuntu runtime。
+
+### 权限模型
+
+- `LinuxRootHelper` 固定操作：`probe`、`startSession`、`stopSession`、`cleanupMounts`；rootfs 必须在应用私有目录，mount 逐项白名单（同 `checkHostBind`）。
+- 禁止：`setenforce 0`、写 system/vendor/boot/recovery、刷内核、任意宿主 shell。
+- Agent/MCP 不直接访问 Root Helper；统一走工具注册中心与权限检查；调用写审计日志（脱敏）。
+- 默认不挂共享存储与块设备；CHROOT 隔离条件不满足时降级 PRoot 并显示原因。
+
+### 测试与验证边界
+
+- 本机：`node --test runtime/linux/*.test.mjs`、`node runtime/linux/devcheck.mjs`、`python3 tools/test_rootfs_audit.py`。
+- 云构建：`yq-ui/dsh-ai-platform@main` 的 `.github/workflows/build-apk.yml`。
+- 真机：经 android shell（root）在应用私有目录验证 Debian RootFS、PRoot/CHROOT 会话与桌面服务。

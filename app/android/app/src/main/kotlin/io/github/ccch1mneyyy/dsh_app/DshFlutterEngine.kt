@@ -28,6 +28,7 @@ object DshFlutterEngine {
         return FlutterEngine(appContext).also { engine ->
             val runtime = RuntimePlugin()
             engine.plugins.add(runtime)
+            engine.plugins.add(io.github.ccch1mneyyy.dsh_app.linux.LinuxPlugin())
             engine.plugins.add(PhonePlugin())
             engine.plugins.add(NotifyPlugin())
             engine.plugins.add(FilesPlugin())

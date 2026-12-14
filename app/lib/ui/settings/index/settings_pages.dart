@@ -45,6 +45,7 @@ import '../../companion/companion_voice_page.dart';
 import '../voice_settings_page.dart';
 import 'spot_anchor.dart';
 import 'spots.dart';
+import '../../linux/linux_workbench_page.dart';
 
 export 'spots.dart';
 
@@ -69,6 +70,7 @@ Widget settingsPage(SettingsPageId id, {String? sessionId}) => switch (id) {
   SettingsPageId.phoneUnlocks => const PhoneUnlockPage(),
   SettingsPageId.systemActions => const SystemActionsPage(),
   SettingsPageId.linuxEnvironment => const LinuxEnvironmentPage(),
+  SettingsPageId.linuxWorkbench => const LinuxWorkbenchPage(),
   SettingsPageId.engine => const EngineScreen(),
   SettingsPageId.background => const BackgroundGuidePage(),
   SettingsPageId.systemAccess => const SystemAccessPage(),
