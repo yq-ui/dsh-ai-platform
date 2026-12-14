@@ -44,7 +44,7 @@ class LinuxBridge {
 
   Future<Map<Object?, Object?>> packages(String session, String action, {List<String>? packages, String? term}) async {
     final raw = await _methods.invokeMapMethod<Object?, Object?>('packages',
-      {'session': session, 'action': action, if (packages != null) 'packages': packages, if (term != null) 'term': term});
+      {'session': session, 'action': action, 'packages': ?packages, 'term': ?term});
     return raw ?? const {};
   }
 

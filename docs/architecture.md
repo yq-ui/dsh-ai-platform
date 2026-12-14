@@ -333,7 +333,7 @@ DSH AI PLATFORM（单一 APK）
 
 1. **Linux 会话**：Flutter `linux_state.dart` → `MethodChannel dsh/linux` → `LinuxPlugin` → `LinuxCapabilities` 判定 → `LinuxSessionManager`（PRoot 用既有 `libproot.so` argv；CHROOT 经 `LinuxRootHelper` 白名单协议）→ 进程状态经 `EventChannel dsh/linux/events` 回传。
 2. **Agent 操作 Linux**：Agent 调工具 `linux.exec` 等 → `runtime/linux/tools.mjs` 的注册处理器 → 参数 schema 校验 + 客体路径检查 → `executor.mjs` 经会话启动器执行 → 返回 stdout/exitCode。
-3. **MCP**：`runtime/mcp/registry` 统一工具元数据、权限与日志；Python MCP SDK 在客体内经 stdio 与宿主桥接。
+3. **MCP**：`runtime/mcp/registry.mjs` 与 `runtime/mcp/tools-registry.mjs` 统一工具元数据、权限与日志；Python MCP SDK 在客体内经 stdio 与宿主桥接。
 4. **BOT 团队**：UI → `TeamEngine` 接口 → 默认 `native-orchestrator`（复用现有子代理/工具系统），客体安装 CrewAI 后切到 `crewai-adapter`；状态与历史持久化到应用私有目录。
 5. **RootFS 安装**：`DebianInstaller` 校验 `runtime/rootfs/debian13.json` 的 sha256 与结构 → staging 解压 → 校验 → 原子改名 → 记录版本与日志；失败清理 staging，不覆盖现有 Ubuntu runtime。
 

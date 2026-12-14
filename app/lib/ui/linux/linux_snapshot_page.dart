@@ -15,7 +15,7 @@ class _LinuxSnapshotPageState extends ConsumerState<LinuxSnapshotPage> {
   Future<void> _run(bool create) async {
     final session = ref.read(linuxProvider).session;
     final r = await ref.read(linuxBridgeProvider).snapshot(session?.id ?? '', _name.text.trim(), create: create);
-    if (mounted) setState(() => _msg = '${r["ok"] == true ? "成功" : "失败：${r["code"]}"}');
+    if (mounted) setState(() => _msg = r["ok"] == true ? "成功" : "失败：${r["code"]}");
   }
 
   @override
