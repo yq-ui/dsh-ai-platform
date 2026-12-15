@@ -3,14 +3,14 @@
 | 项 | 值 |
 |---|---|
 | 文件 | `dsh-ai-platform-arm64.apk` |
-| 大小 | 468,915,183 字节 |
-| SHA-256 | `2af6c04326a4bb52ba0d766eac5a64cc43c63eee913d1ce5f59139358f4a108f` |
+| 大小 | 468,935,072 字节 |
+| SHA-256 | `d3fb13c1a51e871ea3ed058d4a074330d686af1837075a31aa6fd8bac78ecbad` |
 | 包名 | `io.github.ccch1mneyyy.dsh_app.test`（side 版，与正式版 `io.github.ccch1mneyyy.dsh_app` 并存，数据独立） |
 | 应用名 | `DSH AI Platform` |
 | 版本 | 1.9.2+1，minSdk 26，targetSdk 28，arm64-v8a |
 | 签名 | Android Debug，证书 SHA-256 `E6:6F:5C:20:05:DC:2D:AE:49:9A:4C:CB:06:F7:31:7E:C4:BB:41:2B:A8:07:C4:64:19:CA:A7:6E:E9:41:97:DC`（固定 `ci/debug.keystore`，后续构建同签名可原地升级） |
-| 构建 | GitHub Actions run `49515218476`（源码 `yq-ui/dsh-ai-platform@de30f3ec`） |
-| 内容 | **完整版 Debian 13 内置**（`assets/linux/debian_13_rootfs.tar.xz`，85,009,380 字节）、原生版 Ubuntu 24.04 运行时、proot 4 件套、Box64、Linux 工作台（原生版/完整版切换、自动解压、自动起会话）、Root 多通道检测与刷新、桌面一键自动装组件、MCP 工具中心、BOT 团队预设页 |
+| 构建 | GitHub Actions run `49576328220`（源码 `yq-ui/dsh-ai-platform@6384fad6`） |
+| 内容 | **完整版 Debian 13 内置**（`assets/linux/debian_13_rootfs.tar.xz`，85,009,380 字节）、原生版 Ubuntu 24.04 运行时、proot 4 件套、Box64、Linux 工作台（「当前系统」卡片显示真实 os-release 标识、一键启动完整版/原生版按钮、自动解压、自动起会话、进度条）、Root 多通道检测与刷新、桌面一键自动装组件、MCP 工具中心、BOT 团队预设页 |
 
 验包：runtime manifest、rootfs 归档、4 个 proot `.so` 全部存在；Debian 归档（85 MB）已通过 SHA-256 校验；side 包名 `.test`；应用名 `DSH AI Platform`。
 
