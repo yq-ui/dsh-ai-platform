@@ -56,10 +56,11 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
       setState(() => _status = '正在启动 XFCE…');
       var r = await bridge.desktopAction('start', session.id);
       if (r['ok'] != true && r['code'] == 'desktop_packages_missing') {
-        if (mounted)
+        if (mounted) {
           setState(
             () => _status = '首次进入桌面：正在自动安装 XFCE/xvfb/xdotool（需联网，可能十几分钟）…',
           );
+        }
         await bridge.packages(session.id, 'update');
         await bridge.packages(session.id, 'install', packages: desktopPackages);
         if (mounted) setState(() => _status = '组件装完，正在启动 XFCE…');
@@ -87,11 +88,12 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
       await ref.read(linuxBridgeProvider).desktopAction('stop', session.id);
       _timer?.cancel();
       _timer = null;
-      if (mounted)
+      if (mounted) {
         setState(() {
           _frame = null;
           _status = '桌面已停止';
         });
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
