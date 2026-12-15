@@ -1,10 +1,17 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../linux/linux_state.dart';
 import '../theme/app_icons.dart';
+import 'linux_desktop_page.dart';
+import 'linux_graphics_settings_page.dart';
+import 'linux_logs_page.dart';
+import 'linux_permissions_page.dart';
+import 'linux_snapshot_page.dart';
+import 'linux_software_page.dart';
 
 /// Linux 工作台：能力探测、Debian RootFS 安装状态、会话启停与命令执行。
 class LinuxWorkbenchPage extends ConsumerStatefulWidget {
@@ -31,6 +38,30 @@ class _LinuxWorkbenchPageState extends ConsumerState<LinuxWorkbenchPage> {
     _command.dispose();
     _archive.dispose();
     super.dispose();
+  }
+
+  /// 用户已放在手机上的 Debian 13 归档，常见位置逐个看一眼。
+  static const _knownArchives = [
+    '/storage/emulated/0/Download/debian_13_rootfs.tar.xz',
+    '/storage/emulated/0/MT2/ding智能开发/debian_13_rootfs.tar.xz',
+  ];
+
+  void _findArchive() {
+    for (final path in _knownArchives) {
+      if (File(path).isFileSync()) {
+        _archive.text = path;
+        return;
+      }
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('没有在常见位置找到 debian_13_rootfs.tar.xz，请手动填写完整路径'),
+      ));
+    }
+  }
+
+  void _open(Widget page) {
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
   }
 
   @override
@@ -99,8 +130,28 @@ class _LinuxWorkbenchPageState extends ConsumerState<LinuxWorkbenchPage> {
                       },
                       child: const Text('安装'),
                     ),
+                    const SizedBox(width: 8),
+                    OutlinedButton(
+                      onPressed: view.busy ? null : _findArchive,
+                      child: const Text('自动查找'),
+                    ),
                   ],
                 ),
+              ],
+            ),
+          ),
+          _Section(
+            title: '进入完整系统',
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton(onPressed: () => _open(const LinuxDesktopPage()), child: const Text('Linux 桌面')),
+                OutlinedButton(onPressed: () => _open(const LinuxSoftwarePage()), child: const Text('软件中心')),
+                OutlinedButton(onPressed: () => _open(const LinuxGraphicsSettingsPage()), child: const Text('图形设置')),
+                OutlinedButton(onPressed: () => _open(const LinuxLogsPage()), child: const Text('日志')),
+                OutlinedButton(onPressed: () => _open(const LinuxPermissionsPage()), child: const Text('权限')),
+                OutlinedButton(onPressed: () => _open(const LinuxSnapshotPage()), child: const Text('快照')),
               ],
             ),
           ),

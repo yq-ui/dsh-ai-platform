@@ -26,7 +26,10 @@ class LinuxSessionManager(private val context: Context) {
         val probe = helper.probe() ?: return local.toMap() + mapOf("rootError" to "helper_unavailable")
         var chrootWorks = false
         if (probe.optInt("uid", -1) == 0 && rootfs != null && File(rootfs, "bin/sh").isFile) {
-            val test = helper.runCommand(rootfs, listOf("/bin/sh", "-c", "uname -m"), 8_000)
+            // /proc 与 /dev/null 也要在，否则 shell 能跑、apt 却不能；缺一件就退回 proot。
+            val test = helper.runCommand(
+                rootfs, listOf("/bin/sh", "-c", "test -r /proc/self/status && test -c /dev/null && uname -m"), 8_000,
+            )
             chrootWorks = test != null && test.optBoolean("ok") && test.optString("stdout").trim() == "aarch64"
         }
         val caps = local.copy(
@@ -55,9 +58,24 @@ class LinuxSessionManager(private val context: Context) {
             val caps = capabilities(root.path)
             if (caps["rootAvailable"] != true) return mapOf("ok" to false, "code" to "no_root")
         }
+        ensureResolver(root)
         val id = "s_" + UUID.randomUUID().toString().take(8)
         sessions[id] = LinuxSession(id, mode, root.path, "running")
         return mapOf("ok" to true, "session" to id, "mode" to mode, "rootfs" to root.path)
+    }
+
+    /**
+     * Debian 的 /etc/resolv.conf 常是指向 systemd-resolved 的悬空软链，客人里没有 systemd 时
+     * DNS 会静默失败（apt update 卡在解析）。只在它缺失或指向不存在目标时补一份可用的。
+     */
+    private fun ensureResolver(root: File) {
+        val resolv = File(File(root, "etc").also { it.mkdirs() }, "resolv.conf")
+        try {
+            if (!java.nio.file.Files.isSymbolicLink(resolv.toPath()) && resolv.isFile && resolv.length() > 0) return
+            if (resolv.exists() || java.nio.file.Files.isSymbolicLink(resolv.toPath())) resolv.delete()
+            resolv.writeText("nameserver 223.5.5.5\nnameserver 119.29.29.29\nnameserver 8.8.8.8\n")
+        } catch (_: Exception) {
+        }
     }
 
     fun stop(id: String): Map<String, Any?> {

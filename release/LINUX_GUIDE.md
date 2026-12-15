@@ -1,8 +1,24 @@
 # Linux 使用说明
 
-1. 在「设置 → Linux 工作台」打开页面，刷新设备能力。
-2. 把 `debian_13_rootfs.tar.xz` 放到设备路径，填入归档路径并点击安装；安装器会校验 sha256、Debian 13、arm64 加载器与关键文件，通过后原子切换。
-3. 启动会话（默认 auto：满足隔离条件用 CHROOT，否则降级 PRoot）。
-4. 在「执行命令」输入命令并执行；桌面页可启动/停止 XFCE；软件页可搜索/安装/更新源；快照页可创建/恢复快照。
+APK 里打的是运行 DSH 引擎用的 Ubuntu 24.04（`assets/runtime/rootfs-arm64-v8a.tar.xz`，199,878,644 字节），首次启动自动解压。
+「完整 Linux」是 Debian 13（trixie，arm64）：归档 `debian_13_rootfs.tar.xz`（85,009,380 字节，SHA-256 `13e29f6099c3b805e84694507ede460c03886ffb364c03317272691cf84e6803`），不进 APK，装机后安装一次。
 
-限制：设备无 PID/user namespace，CHROOT 为受限模式；X11 画面嵌入尚需 Android X11 模块。
+## 入口
+
+设置 → 顶部搜索框输入 `Linux` → 选「Linux 环境」（打开后标题是 Linux 工作台）。
+工作台里「进入完整系统」一排按钮直接进 桌面 / 软件中心 / 图形设置 / 日志 / 权限 / 快照。
+
+## 步骤
+
+1. 归档放到手机：`/storage/emulated/0/Download/debian_13_rootfs.tar.xz` 或 `/storage/emulated/0/MT2/ding智能开发/debian_13_rootfs.tar.xz`。
+2. 打开工作台 → 点「自动查找」把路径填进输入框 → 点「安装」。安装器校验 sha256、大小、Debian 13、arm64 加载器与关键文件，全部通过才原子改名生效。
+3. 点「启动会话」。auto 模式先探测：root 可用、mount/pid/user namespace 都通、chroot 内的 `/proc/self/status` 与 `/dev/null` 可用，才走 CHROOT（宿主在 `unshare -m` 里挂好 /proc、/dev、/sys 再 chroot）；任一不满足退回 PRoot，工作在完整 Debian 用户空间里。
+4. 「执行命令」里跑命令。DNS 若坏（Debian 的 /etc/resolv.conf 指向 systemd-resolved，客人里没 systemd），启动会话时会自动补 `nameserver 223.5.5.5 / 119.29.29.29 / 8.8.8.8`。
+5. 桌面：先到软件中心点「一键安装桌面组件」（xfce4、xvfb、xdotool、imagemagick 等，需联网，apt 超时 10 分钟），装完回工作台启动会话，再到 Linux 桌面点「启动 XFCE」。画面是 Xvfb 截图流（1280x720），点击和文字注入走 xdotool。
+
+## 限制
+
+- CHROOT 依赖内核 namespace 与 su 授权；不满足时自动降级 PRoot，命令和 apt 仍可用，但不是内核级隔离。
+- 桌面不是把 X11 嵌进 Android 视图，而是截图流；性能与原生 X11 不同。
+- Debian 归档不含桌面组件，首次需联网安装。
+- 快照功能实现对 rootfs 目录打包；占用空间按实际 rootfs 大小算。

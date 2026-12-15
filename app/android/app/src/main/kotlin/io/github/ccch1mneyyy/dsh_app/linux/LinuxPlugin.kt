@@ -69,7 +69,7 @@ class LinuxPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel
                         )
                         if (plan["ok"] != true) plan else manager.runCommand(
                             call.argument<String>("session") ?: "", plan["command"] as String,
-                            (call.argument<Number>("timeoutMs")?.toLong()) ?: 120_000L,
+                            (call.argument<Number>("timeoutMs")?.toLong()) ?: 600_000L,
                         )
                     }
                     "desktopStart" -> desktop.start(call.argument<String>("session") ?: "")

@@ -112,7 +112,7 @@ object LinuxRootHelperMain {
         if (!allowedRootfs(rootfs) || argv.isEmpty()) {
             return JSONObject().put("ok", false).put("error", "invalid_arguments")
         }
-        val command = listOf("unshare", "-m", "chroot", rootfs) + argv
+        val command = listOf("unshare", "-m", "/system/bin/sh", "-c", chrootScript(rootfs, argv))
         val result = shell(command, req.optLong("timeoutMs", 30_000L).coerceIn(1_000L, 640_000L))
         return JSONObject()
             .put("ok", result.ok)
@@ -120,6 +120,25 @@ object LinuxRootHelperMain {
             .put("timedOut", result.timedOut)
             .put("stdout", result.stdout)
             .put("stderr", result.stderr)
+    }
+
+    private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
+
+    /**
+     * 只 chroot 不挂 /proc、/dev、/sys 的话，apt/dpkg 这类工具会直接失败（缺 /dev/null、/proc/self）。
+     * 宿主在 unshare -m 出来的新 mount namespace 里绑好三处再 chroot，退出后自动回收，不污染宿主。
+     */
+    private fun chrootScript(rootfs: String, argv: List<String>): String {
+        val root = shellQuote(rootfs)
+        val procDir = shellQuote("$rootfs/proc")
+        val devDir = shellQuote("$rootfs/dev")
+        val sysDir = shellQuote("$rootfs/sys")
+        val inner = argv.joinToString(" ") { shellQuote(it) }
+        return "mkdir -p $procDir $devDir $sysDir && " +
+            "mount -t proc proc $procDir && " +
+            "mount --bind /dev $devDir && " +
+            "mount --bind /sys $sysDir && " +
+            "exec chroot $root $inner"
     }
 
     /** 只允许应用私有目录下的 files/linux/ 根，且不允许 .. 穿越。 */

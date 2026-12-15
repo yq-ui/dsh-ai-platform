@@ -24,6 +24,10 @@ adb install -r dsh-ai-platform-arm64.apk
 
 如果之前装过旧签名的 `.test` 版本，第一次需要先卸载旧 `.test` 再安装；之后构建都用同一个 keystore，可直接覆盖升级。
 
+## 完整 Linux（Debian 13）
+
+APK 里内置的是 DSH 引擎自带的 Ubuntu 24.04；完整 Debian 13 归档放在手机 `/storage/emulated/0/Download/debian_13_rootfs.tar.xz`（SHA-256 `13e29f60...e6803`），在工作台点「自动查找 → 安装」一次即可，步骤见 `LINUX_GUIDE.md`。入口：设置顶部搜索 `Linux` → 「Linux 环境」。
+
 ## 说明
 
 - 源码仓库：https://github.com/yq-ui/dsh-ai-platform
