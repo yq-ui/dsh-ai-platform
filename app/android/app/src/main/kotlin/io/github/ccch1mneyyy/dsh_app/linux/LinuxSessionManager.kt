@@ -104,7 +104,7 @@ class LinuxSessionManager(private val context: Context) {
         try {
             val resolv = File(etc, "resolv.conf")
             val symlink = java.nio.file.Files.isSymbolicLink(resolv.toPath())
-            if (symlink || !resolv.isFile || resolv.length() == 0) {
+            if (symlink || !resolv.isFile || resolv.length() == 0L) {
                 if (resolv.exists() || symlink) resolv.delete()
                 resolv.writeText("nameserver 223.5.5.5\nnameserver 119.29.29.29\nnameserver 8.8.8.8\n")
             }
