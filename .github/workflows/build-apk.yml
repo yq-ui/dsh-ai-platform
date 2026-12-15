@@ -48,7 +48,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: runtime/.cache
-          key: runtime-inputs-r17-${{ hashFiles('runtime/build-runtime.sh') }}
+          key: runtime-inputs-r16-${{ hashFiles('runtime/build-runtime.sh') }}
       - name: cache built runtime
         if: ${{ inputs.runtime }}
         uses: actions/cache@v4
@@ -74,6 +74,8 @@ jobs:
         run: flutter pub get
       - name: build bundled runtime (arm64)
         if: ${{ inputs.runtime }}
+        env:
+          RUNTIME_REVISION: r17
         run: bash runtime/build-runtime.sh arm64-v8a
       - name: build box64 (aarch64 cross-compile)
         if: ${{ inputs.runtime }}
