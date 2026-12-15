@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""把内置的技能/插件/工具包（extras.tar.xz）合进运行时 rootfs 的引擎层。
+
+只在 CI 调用：产物仍是普通 rootfs 归档，App 首次安装或引擎升级时照常解压。
+extras 解包后必须带 opt/dsh-go/bundled/manifest.json；这个目录位于引擎层，
+所以旧安装升级 APK 时也会随 /opt/dsh-go 一起被替换。
+"""
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            b = f.read(1 << 20)
+            if not b:
+                break
+            h.update(b)
+    return h.hexdigest()
+
+
+def drain(command, sink):
+    p = subprocess.Popen(command, stdout=subprocess.PIPE)
+    h = hashlib.sha256()
+    size = 0
+    while True:
+        b = p.stdout.read(1 << 20)
+        if not b:
+            break
+        sink.write(b)
+        h.update(b)
+        size += len(b)
+    p.stdout.close()
+    if p.wait() != 0:
+        raise SystemExit(f"command failed: {' '.join(command)}")
+    return h.hexdigest(), size
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("runtime_assets", help="runtime/out/<abi>/assets/runtime")
+    ap.add_argument("extras", help="extras.tar.xz with opt/dsh-go/bundled")
+    args = ap.parse_args()
+
+    runtime_dir = os.path.abspath(args.runtime_assets)
+    with open(os.path.join(runtime_dir, "manifest.json"), "rb") as f:
+        manifest = json.load(f)
+    if manifest.get("schema", 1) != 1:
+        raise SystemExit("bake_extras: only schema 1 (single rootfs) is supported")
+    archive_name = manifest["rootfs"]
+    archive = os.path.join(runtime_dir, archive_name)
+    if not os.path.isfile(archive):
+        raise SystemExit(f"bake_extras: no rootfs archive {archive}")
+
+    with tempfile.TemporaryDirectory(prefix="dsh-extras-") as tmp:
+        rootfs = os.path.join(tmp, "rootfs")
+        os.makedirs(rootfs)
+        with tarfile.open(archive, "r:*") as tar:
+            tar.extractall(rootfs, filter="tar")
+        with tarfile.open(args.extras, "r:*") as tar:
+            names = tar.getnames()
+            need = "opt/dsh-go/bundled/manifest.json"
+            if need not in names:
+                raise SystemExit("bake_extras: extras has no " + need)
+            # 只接受 extras 里的 opt/dsh-go/bundled 前缀，避免意外覆盖其它路径。
+            for member in tar.getmembers():
+                name = member.name.lstrip("./")
+                if name != "opt/dsh-go/bundled" and not name.startswith("opt/dsh-go/bundled/"):
+                    raise SystemExit("bake_extras: unexpected extras path " + member.name)
+            tar.extractall(rootfs, filter="tar")
+
+        target = os.path.join(rootfs, "opt/dsh-go/bundled")
+        with open(os.path.join(target, "manifest.json"), "rb") as f:
+            bundles = json.load(f)
+        skills = [
+            d for d in os.listdir(os.path.join(target, "skills"))
+            if os.path.isfile(os.path.join(target, "skills", d, "SKILL.md"))
+        ]
+        print(
+            f"bake_extras: {len(skills)} skills, {len(bundles.get('bundles', []))} bundles, "
+            f"{len(bundles.get('nonBundles', []))} non-bundle plugins, "
+            f"{len(bundles.get('nativePlugins', []))} native plugins",
+            flush=True,
+        )
+        for probe in ("tools/bin/frida", "tools/bin/jadx", "tools/bin/r2", "tools/bin/ghidraRun", "tools/bin/apktool"):
+            if not os.path.exists(os.path.join(target, probe)):
+                raise SystemExit("bake_extras: missing " + probe)
+
+        new_archive = os.path.join(tmp, "rootfs-new.tar.xz")
+        tar_cmd = [
+            "tar", "-C", rootfs, "--numeric-owner", "--owner=0", "--group=0", "--sort=name", "-cf", "-", ".",
+        ]
+        with open(new_archive, "wb") as out:
+            p1 = subprocess.Popen(tar_cmd, stdout=subprocess.PIPE)
+            p2 = subprocess.Popen(["xz", "-T4", "-6", "-c"], stdin=p1.stdout, stdout=out)
+            p1.stdout.close()
+            if p2.wait() != 0 or p1.wait() != 0:
+                raise SystemExit("bake_extras: tar/xz failed")
+        compressed = sha256_file(new_archive)
+        compressed_bytes = os.path.getsize(new_archive)
+        tar_sha, tar_bytes = drain(["xz", "-dc", new_archive], open(os.devnull, "wb"))
+        shutil.move(new_archive, archive)
+        manifest["rootfsSha256"] = compressed
+        manifest["rootfsBytes"] = compressed_bytes
+        manifest["tarSha256"] = tar_sha
+        manifest["tarBytes"] = tar_bytes
+        manifest["uncompressedBytes"] = tar_bytes
+        with open(os.path.join(runtime_dir, "manifest.json"), "w") as f:
+            json.dump(manifest, f, indent=1)
+            f.write("\n")
+        print(
+            f"bake_extras: rootfs {compressed_bytes} bytes, tar {tar_bytes} bytes, sha256 {compressed}",
+            flush=True,
+        )
+
+
+if __name__ == "__main__":
+    main()

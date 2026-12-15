@@ -1,6 +1,7 @@
 // All local launch modes prepare the same profile before the CLI reads its bundles.
 // Keep this outside the optional boot cache: a failed profile write must fail startup.
 import './boot-cache.mjs';
+import { installBundledContent } from './bundled-content.mjs';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -93,5 +94,11 @@ if (name === 'web') {
   const homePatch = join(dirname(dirname(dir)), 'cordis.patch.yml');
   if (existsSync(homePatch)) {
     await withFileLock(homePatch, () => migratePatchFile(homePatch));
+  }
+  // 内置技能、插件与工具接到客体用户目录；素材在引擎层 /opt/dsh-go/bundled，升级时随之替换。
+  try {
+    await installBundledContent({ home: dirname(dirname(dir)), profileDir: dir });
+  } catch (error) {
+    console.error('[dsh-app] bundled content failed:', error);
   }
 }

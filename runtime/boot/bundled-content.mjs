@@ -1,0 +1,213 @@
+// 把 APK 里随引擎层内置的技能、插件与工具接到客体的用户目录上。
+//
+// 素材在 /opt/dsh-go/bundled（引擎层，App 升级时整体替换）：
+//   skills/          全部内置技能；首次启动（或升级后）复制到 $DSH_HOME/skills
+//   node_modules/    内置 Cordis 插件及其依赖（已去掉宿主绝对链接）
+//   rea/ dshcard/ craft-anything/ browser/ openmotion/  插件运行时数据
+//   tools/           逆向与 Android 工具（ghidra/jadx/frida/r2/apktool/aapt/ffmpeg/chrome）
+//
+// 本模块只做文件接线，不执行任何插件代码。所有操作幂等；用户自己改过的技能目录
+// （没有 .dsh-bundled 标记）不会被覆盖，用户自己装的同名插件目录也不会被替换。
+import { existsSync } from 'node:fs';
+import { cp, lstat, mkdir, readFile, readdir, readlink, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+
+const BLOCK_BEGIN = '# >>> dsh-ai-platform bundled plugins (managed)';
+const BLOCK_END = '# <<< dsh-ai-platform bundled plugins (managed)';
+const SKILL_MARKER = '.dsh-bundled';
+
+const NON_BUNDLE_PATCH = `${BLOCK_BEGIN}
+- insert:
+    - id: model-policy
+      name: local-model-policy
+      config:
+        enabled: true
+        contextWindow: 100000000
+        inputModalities:
+          - text
+          - image
+        reasoningLevels:
+          - off
+          - low
+          - medium
+          - high
+          - xhigh
+          - max
+        defaultReasoningEffort: high
+- insert:
+    - id: image-motion
+      name: local-image-motion
+- insert:
+    - id: dshcard
+      name: /root/.dsh/dshcard/plugin/index.js
+${BLOCK_END}
+`;
+
+async function present(path) {
+  try {
+    await lstat(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 目标不存在才建软链；已存在同名软链且目标不同则改指；真实目录/文件保持不动。 */
+async function linkOrKeep(dest, target) {
+  await mkdir(dirname(dest), { recursive: true });
+  let st;
+  try {
+    st = await lstat(dest);
+  } catch {
+    await symlink(target, dest);
+    return 'linked';
+  }
+  if (!st.isSymbolicLink()) return 'kept';
+  const current = await readlink(dest);
+  if (current === target) return 'unchanged';
+  await unlink(dest);
+  await symlink(target, dest);
+  return 'relinked';
+}
+
+async function copySkills(home, bundleRoot) {
+  const srcRoot = join(bundleRoot, 'skills');
+  if (!existsSync(srcRoot)) return 0;
+  const dstRoot = join(home, 'skills');
+  await mkdir(dstRoot, { recursive: true });
+  let copied = 0;
+  for (const entry of await readdir(srcRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const src = join(srcRoot, entry.name);
+    if (!existsSync(join(src, 'SKILL.md'))) continue;
+    const dst = join(dstRoot, entry.name);
+    const marker = join(dst, SKILL_MARKER);
+    if (await present(dst)) {
+      if (!(await present(marker))) continue; // 用户自己的同名技能，不动
+      await rm(dst, { recursive: true, force: true });
+    }
+    await cp(src, dst, { recursive: true, dereference: true, force: true });
+    await writeFile(marker, '由 dsh-ai-platform 内置；修改可能被新版本覆盖\n');
+    copied += 1;
+  }
+  return copied;
+}
+
+async function readJson(file, fallback) {
+  try {
+    return JSON.parse(await readFile(file, 'utf8'));
+  } catch {
+    return fallback;
+  }
+}
+
+async function writeJsonIfChanged(file, before, after) {
+  const next = JSON.stringify(after, null, 1) + '\n';
+  if (JSON.stringify(before) === JSON.stringify(after)) return false;
+  const tmp = `${file}.dsh-bundled.tmp`;
+  await writeFile(tmp, next);
+  await rename(tmp, file);
+  return true;
+}
+
+async function registerPlugins(profileDir, bundleRoot, manifest) {
+  const modules = join(profileDir, 'node_modules');
+  await mkdir(modules, { recursive: true });
+  const pkgFile = join(profileDir, 'package.json');
+  const before = await readJson(pkgFile, null);
+  const pkg = before === null
+    ? { name: 'dsh-profile-web', private: true, dependencies: {}, dsh: { profile: { bundles: [] } } }
+    : structuredClone(before);
+  pkg.dependencies ??= {};
+  pkg.dsh ??= {};
+  pkg.dsh.profile ??= {};
+  pkg.dsh.profile.bundles ??= [];
+  const registered = [];
+
+  const register = async (entry, asBundle) => {
+    const target = join(bundleRoot, 'node_modules', entry.name);
+    if (!existsSync(target)) return;
+    await linkOrKeep(join(modules, entry.name), target);
+    const spec = `link:${target}`;
+    const current = pkg.dependencies[entry.name];
+    if (typeof current !== 'string' || current.startsWith('link:')) pkg.dependencies[entry.name] = spec;
+    if (asBundle && !pkg.dsh.profile.bundles.includes(entry.name)) pkg.dsh.profile.bundles.push(entry.name);
+    registered.push(entry.name);
+  };
+  for (const entry of manifest.bundles ?? []) await register(entry, true);
+  for (const entry of manifest.nonBundles ?? []) await register(entry, false);
+
+  if (before) await writeJsonIfChanged(pkgFile, before, pkg);
+  else await writeJsonIfChanged(pkgFile, null, pkg);
+
+  const compatFile = join(profileDir, 'compatibility.json');
+  const compatBefore = await readJson(compatFile, null);
+  const compat = compatBefore === null ? {} : structuredClone(compatBefore);
+  let compatChanged = false;
+  for (const [key, versions] of Object.entries(manifest.compat ?? {})) {
+    const list = Array.isArray(compat[key]) ? compat[key] : [];
+    for (const version of versions) {
+      if (!list.includes(version)) {
+        list.push(version);
+        compatChanged = true;
+      }
+    }
+    if (list.length) compat[key] = list;
+  }
+  if (compatFile && (compatChanged || compatBefore === null)) await writeJsonIfChanged(compatFile, compatBefore, compat);
+  return registered;
+}
+
+async function materialize(home, bundleRoot, manifest) {
+  const root = dirname(home); // /root
+  const links = [
+    [join(root, '.rea', 'dsh'), join(bundleRoot, 'rea')],
+    [join(home, 'dshcard'), join(bundleRoot, 'dshcard')],
+    [join(home, 'plugins-data', 'craft-anything'), join(bundleRoot, 'craft-anything')],
+    [join(root, '.local', 'share', 'openmotion'), join(bundleRoot, 'openmotion')],
+    [join(root, 'workspace', 'browser'), join(bundleRoot, 'browser')],
+  ];
+  for (const [dest, target] of links) {
+    if (existsSync(target)) await linkOrKeep(dest, target);
+  }
+  await mkdir(join(root, 'workspace', 'image-motion'), { recursive: true });
+  for (const name of manifest.nativePlugins ?? []) {
+    const target = join(bundleRoot, 'node_modules', name);
+    if (existsSync(target)) await linkOrKeep(join(home, 'dsh-go', 'plugins', name), target);
+  }
+}
+
+async function ensureNonBundleRows(profileDir) {
+  const file = join(profileDir, 'cordis.patch.yml');
+  let text = existsSync(file) ? await readFile(file, 'utf8') : '';
+  if (text.includes(BLOCK_BEGIN)) return false;
+  const trimmed = text.trim();
+  if (!trimmed || trimmed === '[]') text = NON_BUNDLE_PATCH;
+  else text = `${text.replace(/\s*$/, '\n')}${NON_BUNDLE_PATCH}`;
+  await writeFile(file, text, { mode: 0o600 });
+  return true;
+}
+
+/**
+ * @param {object} options
+ * @param {string} options.home       客体 DSH_HOME（如 /root/.dsh）
+ * @param {string} options.profileDir 当前 profile 目录（如 /root/.dsh/profiles/web）
+ * @param {string} [options.bundleRoot] 内置素材根目录
+ * @returns {Promise<{skipped?: boolean, skills?: number, plugins?: number}>}
+ */
+export async function installBundledContent({
+  home,
+  profileDir,
+  bundleRoot = '/opt/dsh-go/bundled',
+  logger = console,
+}) {
+  const manifestPath = join(bundleRoot, 'manifest.json');
+  if (!existsSync(manifestPath)) return { skipped: true };
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+  const skills = await copySkills(home, bundleRoot);
+  const plugins = await registerPlugins(profileDir, bundleRoot, manifest);
+  await materialize(home, bundleRoot, manifest);
+  await ensureNonBundleRows(profileDir);
+  logger?.log?.(`[dsh-app] bundled content: ${skills} skills, ${plugins.length} plugins`);
+  return { skills, plugins: plugins.length };
+}

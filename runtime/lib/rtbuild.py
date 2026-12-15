@@ -34,6 +34,18 @@ BOOT_CACHE = "/opt/dsh-go/boot-cache.mjs"
 BOOT_CACHE_SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "boot", "boot-cache.mjs")
 LOCAL_WEB = "/opt/dsh-go/local-web.mjs"
 LOCAL_WEB_SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "boot", "local-web.mjs")
+BUNDLED_CONTENT = "/opt/dsh-go/bundled-content.mjs"
+BUNDLED_CONTENT_SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "boot", "bundled-content.mjs")
+TOOLS_BIN = "/opt/dsh-go/bundled/tools/bin"
+TOOLS_EXTRA = [
+    TOOLS_BIN,
+    "/opt/dsh-go/bundled/tools/re-tools/bin",
+    "/opt/dsh-go/bundled/tools/android-sdk/build-tools/debian",
+    "/opt/dsh-go/bundled/tools/re-tools/runtime/jdk21/bin",
+]
+TOOLS_PATH = ":".join(TOOLS_EXTRA + ["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"])
+GHIDRA_HOME = "/opt/dsh-go/bundled/tools/re-tools/ghidra/ghidra_12.1.4_PUBLIC"
+JDK_HOME = "/opt/dsh-go/bundled/tools/re-tools/runtime/jdk21"
 DIRECT_SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "direct")
 PNPM_BINS = {"pnpm": "pnpm.mjs", "pnpx": "pnpx.mjs", "pn": "pnpm.mjs", "pnx": "pnpx.mjs"}
 # Only these app-owned paths may change during an engine upgrade. Python (including
@@ -1042,12 +1054,14 @@ def overlay_entries(runtime_info, with_python=False, with_pnpm=False, with_bridg
     s("etc/localtime", "../usr/share/zoneinfo/Etc/UTC")
     f("etc/profile.d/dsh-app.sh",
       "# dsh-app guest defaults (login shells). The launcher passes the same values via env -i.\n"
-      "export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
+      "export PATH=" + TOOLS_PATH + "\n"
       "export HOME=\"${HOME:-/root}\"\n"
       "export LANG=\"${LANG:-C.UTF-8}\"\n"
       "export TERM=\"${TERM:-xterm-256color}\"\n"
       "export TMPDIR=\"${TMPDIR:-/tmp}\"\n"
       "export DSH_HOME=\"${DSH_HOME:-/root/.dsh}\"\n"
+      "export GHIDRA_INSTALL_DIR=" + GHIDRA_HOME + "\n"
+      "export JAVA_HOME=" + JDK_HOME + "\n"
       "export XDG_DATA_DIRS=\"${XDG_DATA_DIRS-/usr/local/share:/usr/share:/system}\"\n"
       + ("export pnpm_config_registry=\"${pnpm_config_registry:-%s}\"\n" % NPMMIRROR if with_pnpm else ""))
     f("etc/apt/apt.conf.d/99dsh-app-proot",
@@ -1071,6 +1085,8 @@ def overlay_entries(runtime_info, with_python=False, with_pnpm=False, with_bridg
         E[BOOT_CACHE.lstrip("/")] = Entry("file", 0o644, data=src.read(), origin="overlay")
     with open(LOCAL_WEB_SRC, "rb") as src:
         E[LOCAL_WEB.lstrip("/")] = Entry("file", 0o644, data=src.read(), origin="overlay")
+    with open(BUNDLED_CONTENT_SRC, "rb") as src:
+        E[BUNDLED_CONTENT.lstrip("/")] = Entry("file", 0o644, data=src.read(), origin="overlay")
     # Immutable direct-engine input; Android's per-install path config and
     # wrappers live separately under opt/dsh-app/direct.
     for name in sorted(os.listdir(DIRECT_SRC)):
@@ -1771,9 +1787,11 @@ def launch_template():
     """The proot invocation the app runs (placeholders expanded by DshProcess.kt)."""
     guest_env = [
         "HOME=/root", "USER=root", "LOGNAME=root", "SHELL=/bin/bash",
-        "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        "PATH=" + TOOLS_PATH,
         "LANG=C.UTF-8", "TERM=xterm-256color", "TMPDIR=/tmp",
         "DSH_HOME=/root/.dsh",
+        "GHIDRA_INSTALL_DIR=" + GHIDRA_HOME,
+        "JAVA_HOME=" + JDK_HOME,
         # Linux font discovery appends /fonts; Android's fonts are in the bound /system.
         "XDG_DATA_DIRS=/usr/local/share:/usr/share:/system",
         # pnpm 11 reads its registry from here (not from any npmrc outside $HOME); see DSH_WEB_PATCH
