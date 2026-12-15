@@ -3,14 +3,14 @@
 | 项 | 值 |
 |---|---|
 | 文件 | `dsh-ai-platform-arm64.apk` |
-| 大小 | 383,869,144 字节 |
-| SHA-256 | `acd217f313176dde2d96cdffb98d69b3c5f75e45ce048a1f54532f7ee0b3ca39` |
+| 大小 | 383,886,398 字节 |
+| SHA-256 | `555cbb081688833ebc92ba9a4a4f518cfa9556f4d716a6c5479df2cca21a1473` |
 | 包名 | `io.github.ccch1mneyyy.dsh_app.test`（side 版，与正式版 `io.github.ccch1mneyyy.dsh_app` 并存，数据独立） |
 | 应用名 | `DSH AI Platform` |
 | 版本 | 1.9.2+1，minSdk 26，targetSdk 28，arm64-v8a |
 | 签名 | Android Debug，证书 SHA-256 `E6:6F:5C:20:05:DC:2D:AE:49:9A:4C:CB:06:F7:31:7E:C4:BB:41:2B:A8:07:C4:64:19:CA:A7:6E:E9:41:97:DC`（固定 `ci/debug.keystore`，后续构建同签名可原地升级） |
-| 构建 | GitHub Actions run `49417132888`（源码 `yq-ui/dsh-ai-platform@aa068ab5`） |
-| 内容 | Linux 运行时（Ubuntu 24.04 PRoot）、proot 4 件套、Box64（`assets/runtime/box64/box64`）、Linux 工作台/桌面/软件中心/快照/图形设置/权限/日志页、MCP 工具中心、BOT 团队预设页 |
+| 构建 | GitHub Actions run `49432457644`（源码 `yq-ui/dsh-ai-platform@875cabcf`） |
+| 内容 | Linux 运行时（Ubuntu 24.04 PRoot）、proot 4 件套、Box64（`assets/runtime/box64/box64`）、Linux 工作台/桌面/软件中心/快照/图形设置/权限/日志页（设置搜索 Linux 进入）、MCP 工具中心、BOT 团队预设页 |
 
 验包：runtime manifest、rootfs 归档、4 个 proot `.so` 全部存在；side 包名 `.test`；应用名 `DSH AI Platform`。
 
