@@ -139,6 +139,13 @@ jobs:
           print('manifest updated', m['rootfsBytes'])
           PY
           rm -rf "$W"
+      - name: fetch bundled Debian 13 rootfs
+        run: |
+          mkdir -p app/android/app/src/main/assets/linux
+          curl -fsSL --retry 8 --retry-delay 5 -o app/android/app/src/main/assets/linux/debian_13_rootfs.tar.xz \
+            https://github.com/yq-ui/dsh-ai-platform/releases/download/debian13-rootfs/debian_13_rootfs.tar.xz
+          echo "13e29f6099c3b805e84694507ede460c03886ffb364c03317272691cf84e6803  app/android/app/src/main/assets/linux/debian_13_rootfs.tar.xz" | sha256sum -c -
+          ls -l app/android/app/src/main/assets/linux/debian_13_rootfs.tar.xz
       - name: pub get
         working-directory: app
         run: flutter pub get

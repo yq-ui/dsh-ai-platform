@@ -26,6 +26,16 @@ class LinuxSessionManager(private val context: Context) {
     /** 协议层刷新：清掉缓存过的通道，重新把所有 su 通道试一遍。 */
     fun refreshCapabilities(rootfs: String? = null): Map<String, Any?> = capabilities(rootfs, resetChannels = true)
 
+    /** App 自带的 Ubuntu 24.04 运行环境：DSH 引擎自己用的那一套，不完整但无需安装。 */
+    private fun nativeInfo(): Map<String, Any?> {
+        val native = File(context.filesDir, "runtime/rootfs")
+        val ready = File(native, "bin/sh").isFile
+        return mapOf(
+            "nativeReady" to ready,
+            "nativeRootfs" to if (ready) native.canonicalPath else "",
+        )
+    }
+
     private fun capabilities(rootfs: String?, resetChannels: Boolean): Map<String, Any?> {
         val local = LinuxCapabilitiesProbe.local(context)
         if (resetChannels) helper.reset()
@@ -36,7 +46,7 @@ class LinuxSessionManager(private val context: Context) {
                 "rootError" to probe.optString("error", "root_probe_failed"),
                 "rootChannel" to "",
                 "rootAttempts" to probe.optString("attempts"),
-            )
+            ) + nativeInfo()
         }
         var chrootWorks = false
         if (probe.optInt("uid", -1) == 0 && rootfs != null && File(rootfs, "bin/sh").isFile) {
@@ -58,7 +68,7 @@ class LinuxSessionManager(private val context: Context) {
             "selectedMode" to caps.selectedMode(),
             "rootChannel" to probe.optString("channel"),
             "rootAttempts" to probe.optString("attempts"),
-        )
+        ) + nativeInfo()
     }
 
     fun start(requestedMode: String, rootfs: String): Map<String, Any?> {
@@ -77,7 +87,8 @@ class LinuxSessionManager(private val context: Context) {
             if (caps["rootAvailable"] != true) return mapOf("ok" to false, "code" to "no_root")
             if (caps["chrootExecWorks"] != true) return mapOf("ok" to false, "code" to "chroot_unverified")
         }
-        ensureResolver(root)
+        // 只补 Debian（完整版）的 DNS 与软件源；原生 Ubuntu 运行环境由 App 自己管，不碰它。
+        if (root.path.contains("/files/linux/")) ensureGuestNetwork(root)
         val id = "s_" + UUID.randomUUID().toString().take(8)
         sessions[id] = LinuxSession(id, mode, root.path, "running")
         return mapOf("ok" to true, "session" to id, "mode" to mode, "rootfs" to root.path)
@@ -85,14 +96,29 @@ class LinuxSessionManager(private val context: Context) {
 
     /**
      * Debian 的 /etc/resolv.conf 常是指向 systemd-resolved 的悬空软链，客人里没有 systemd 时
-     * DNS 会静默失败（apt update 卡在解析）。只在它缺失或指向不存在目标时补一份可用的。
+     * DNS 会静默失败（apt update 卡在解析）。只在它缺失或指向不存在目标时补一份可用的；
+     * 同时把 apt 源换成清华镜像，手机网络下装包更快。只动客人 rootfs 里的配置。
      */
-    private fun ensureResolver(root: File) {
-        val resolv = File(File(root, "etc").also { it.mkdirs() }, "resolv.conf")
+    private fun ensureGuestNetwork(root: File) {
+        val etc = File(root, "etc").also { it.mkdirs() }
         try {
-            if (!java.nio.file.Files.isSymbolicLink(resolv.toPath()) && resolv.isFile && resolv.length() > 0) return
-            if (resolv.exists() || java.nio.file.Files.isSymbolicLink(resolv.toPath())) resolv.delete()
-            resolv.writeText("nameserver 223.5.5.5\nnameserver 119.29.29.29\nnameserver 8.8.8.8\n")
+            val resolv = File(etc, "resolv.conf")
+            val symlink = java.nio.file.Files.isSymbolicLink(resolv.toPath())
+            if (symlink || !resolv.isFile || resolv.length() == 0) {
+                if (resolv.exists() || symlink) resolv.delete()
+                resolv.writeText("nameserver 223.5.5.5\nnameserver 119.29.29.29\nnameserver 8.8.8.8\n")
+            }
+        } catch (_: Exception) {
+        }
+        try {
+            val sources = File(etc, "apt/sources.list")
+            if (sources.isFile) {
+                val text = sources.readText()
+                val replaced = text
+                    .replace("http://deb.debian.org/debian-security", "https://mirrors.tuna.tsinghua.edu.cn/debian-security")
+                    .replace("http://deb.debian.org/debian", "https://mirrors.tuna.tsinghua.edu.cn/debian")
+                if (replaced != text) sources.writeText(replaced)
+            }
         } catch (_: Exception) {
         }
     }
@@ -111,7 +137,7 @@ class LinuxSessionManager(private val context: Context) {
     fun runCommand(id: String, command: String, timeoutMs: Long = 30_000L): Map<String, Any?> {
         val session = sessions[id] ?: return mapOf("ok" to false, "code" to "unknown_session")
         if (command.isEmpty() || command.length > 8192) return mapOf("ok" to false, "code" to "bad_command")
-        val timeout = timeoutMs.coerceIn(1_000L, 640_000L)
+        val timeout = timeoutMs.coerceIn(1_000L, 2_400_000L)
         return if (session.mode == "chroot") {
             val response: JSONObject = helper.runCommand(session.rootfs, listOf("/bin/sh", "-c", command), timeout)
             val error = response.optString("error")
@@ -131,6 +157,8 @@ class LinuxSessionManager(private val context: Context) {
     private fun prootExec(rootfs: String, command: String, timeout: Long): Map<String, Any?> {
         val native = context.applicationInfo.nativeLibraryDir
         val root = File(rootfs)
+        File(root, "var/lib/dsh-app/empty").mkdirs()
+        File(root, "var/lib/dsh-app/shm").mkdirs()
         val argv = mutableListOf(
             "$native/libproot.so", "--kill-on-exit", "--link2symlink", "--sysvipc", "-L", "-0",
             "--rootfs=$rootfs", "--cwd=/root",

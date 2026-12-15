@@ -1,7 +1,18 @@
 # Linux 使用说明
 
-APK 里打的是运行 DSH 引擎用的 Ubuntu 24.04（`assets/runtime/rootfs-arm64-v8a.tar.xz`，199,878,644 字节），首次启动自动解压。
-「完整 Linux」是 Debian 13（trixie，arm64）：归档 `debian_13_rootfs.tar.xz`（85,009,380 字节，SHA-256 `13e29f6099c3b805e84694507ede460c03886ffb364c03317272691cf84e6803`），不进 APK，装机后安装一次。
+APK 里打了两套系统：
+
+- **完整版**：Debian 13（trixie，arm64），归档 `debian_13_rootfs.tar.xz`（85,009,380 字节，SHA-256 `13e29f6099c3b805e84694507ede460c03886ffb364c03317272691cf84e6803`）随 APK 打包在 `assets/linux/`。第一次打开 Linux 工作台自动解压到应用私有目录，不需要用户填路径、点安装、给存储权限。
+- **原生版**：跑 DSH 引擎用的 Ubuntu 24.04（`assets/runtime/rootfs-arm64-v8a.tar.xz`，199,878,644 字节），首次启动自动解压；不含桌面组件。
+
+## 系统切换
+
+Linux 工作台最上面的「系统版本」有两个按钮：
+
+- **原生版**：直接用自带的 Ubuntu 24.04 起 PRoot 会话（App 自己就绪后可用）。
+- **完整版**（默认）：用内置的 Debian 13；没装过会自动解压、自动起会话，无需任何点击。
+
+切过去时旧会话自动停止，新系统自动准备好并启动会话。解压/安装进度会显示在开关下面。
 
 ## 入口
 
@@ -16,15 +27,17 @@ APK 里打的是运行 DSH 引擎用的 Ubuntu 24.04（`assets/runtime/rootfs-ar
 
 ## 步骤
 
-1. 归档放到手机：`/storage/emulated/0/Download/debian_13_rootfs.tar.xz` 或 `/storage/emulated/0/MT2/ding智能开发/debian_13_rootfs.tar.xz`。
-2. 打开工作台 → 点「自动查找」把路径填进输入框 → 点「安装」。安装器校验 sha256、大小、Debian 13、arm64 加载器与关键文件，全部通过才原子改名生效。
-3. 点「启动会话」。auto 模式先探测：root 可用、mount/pid/user namespace 都通、chroot 内的 `/proc/self/status` 与 `/dev/null` 可用，才走 CHROOT（宿主在 `unshare -m` 里挂好 /proc、/dev、/sys 再 chroot）；任一不满足退回 PRoot，工作在完整 Debian 用户空间里。
-4. 「执行命令」里跑命令。DNS 若坏（Debian 的 /etc/resolv.conf 指向 systemd-resolved，客人里没 systemd），启动会话时会自动补 `nameserver 223.5.5.5 / 119.29.29.29 / 8.8.8.8`。
-5. 桌面：先到软件中心点「一键安装桌面组件」（xfce4、xvfb、xdotool、imagemagick 等，需联网，apt 超时 10 分钟），装完回工作台启动会话，再到 Linux 桌面点「启动 XFCE」。画面是 Xvfb 截图流（1280x720），点击和文字注入走 xdotool。
+1. 设置里搜索 `Linux` 打开「Linux 工作台」，系统版本保持「完整版」。
+2. 第一次打开时自动解压内置 Debian 13，进度条跑完会自动起会话（状态显示 `s_xxxxxxxx (proot)`）。之后每次打开只要几百毫秒刷新状态。
+3. 在「执行命令」里跑命令；`cat /etc/os-release` 应显示 Debian GNU/Linux 13 (trixie)。
+4. 启动会话时自动修 DNS（Debian 的 /etc/resolv.conf 指向 systemd-resolved，客人里没有 systemd）并把 apt 源换成清华镜像。
+5. 桌面：点「Linux 桌面」→「启动 XFCE」；客体缺少 XFCE/Xvfb/xdotool/imagemagick 时会自动 apt 安装（需联网，首次装包可能十几分钟），装完自动启动，不用先去软件中心。画面是 Xvfb 截图流（1280x720），点击和文字注入走 xdotool。
+
+手动路径安装（`自动查找` + `手动安装`）保留作为兜底：内置归档存在时一般用不到。
 
 ## 限制
 
 - CHROOT 依赖内核 namespace 与 su 授权；不满足时自动降级 PRoot，命令和 apt 仍可用，但不是内核级隔离。
 - 桌面不是把 X11 嵌进 Android 视图，而是截图流；性能与原生 X11 不同。
-- Debian 归档不含桌面组件，首次需联网安装。
+- Debian 归档不含桌面组件，首次启动桌面时自动联网安装。
 - 快照功能实现对 rootfs 目录打包；占用空间按实际 rootfs 大小算。

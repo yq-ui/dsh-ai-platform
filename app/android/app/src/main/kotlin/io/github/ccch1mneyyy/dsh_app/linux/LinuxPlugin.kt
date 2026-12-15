@@ -70,7 +70,7 @@ class LinuxPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel
                         )
                         if (plan["ok"] != true) plan else manager.runCommand(
                             call.argument<String>("session") ?: "", plan["command"] as String,
-                            (call.argument<Number>("timeoutMs")?.toLong()) ?: 600_000L,
+                            (call.argument<Number>("timeoutMs")?.toLong()) ?: 1_800_000L,
                         )
                     }
                     "desktopStart" -> desktop.start(call.argument<String>("session") ?: "")
@@ -88,6 +88,27 @@ class LinuxPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel
                         call.argument<Number>("y")?.toInt() ?: 0,
                     )
                     "desktopType" -> desktop.type(call.argument<String>("session") ?: "", call.argument<String>("text") ?: "")
+                    "installBundledRootfs" -> {
+                        if (installer.installed()) {
+                            mapOf("ok" to true, "code" to "already_installed", "rootfs" to installer.rootfsDir.absolutePath)
+                        } else {
+                            val staged = File(appContext.cacheDir, "debian13-bundled.tar.xz")
+                            try {
+                                // APK 里内置的归档先落到缓存，再走与外部归档相同的校验、解压、原子改名流程。
+                                appContext.assets.open("linux/debian_13_rootfs.tar.xz").use { input ->
+                                    staged.outputStream().use { output -> input.copyTo(output, 1 shl 16) }
+                                }
+                                val r = installer.install(staged) { read, total ->
+                                    main.post { sink?.success(mapOf("event" to "installProgress", "read" to read, "total" to total)) }
+                                }
+                                mapOf("ok" to r.ok, "code" to r.code, "rootfs" to r.rootfs)
+                            } catch (e: Exception) {
+                                mapOf("ok" to false, "code" to e.javaClass.simpleName)
+                            } finally {
+                                staged.delete()
+                            }
+                        }
+                    }
                     "installBox64" -> {
                         val target = java.io.File(installer.rootfsDir, "usr/local/bin/box64")
                         try {

@@ -32,6 +32,12 @@ class LinuxDesktopManager(private val sessions: LinuxSessionManager) {
     fun start(session: String): Map<String, Any?> {
         val state = status(session)
         if (state["running"] == true) return mapOf("ok" to false, "code" to "already_running")
+        val tools = sessions.runCommand(
+            session,
+            "command -v Xvfb && command -v startxfce4 && command -v dbus-launch && command -v xdotool && command -v import",
+            8_000L,
+        )
+        if (tools["ok"] != true) return mapOf("ok" to false, "code" to "desktop_packages_missing")
         val result = sessions.runCommand(session, startCommand, 20_000L)
         val ok = result["ok"] == true
         return mapOf("ok" to ok, "code" to (result["code"] ?: if (ok) "ok" else "desktop_start_failed"), "result" to result)

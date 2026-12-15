@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../linux/linux_packages.dart';
 import '../../linux/linux_state.dart';
 
 /// Linux 桌面：客体 Xvfb + XFCE 的画面轮询显示，触摸点击与文本注入。
@@ -19,7 +20,34 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
   Timer? _timer;
   Uint8List? _frame;
   bool _busy = false;
+  String _status = '';
   final _text = TextEditingController();
+
+  /// 一键启动：客体没装 XFCE/Xvfb 时先自动 apt 装好再启动，不用再去软件中心。
+  Future<void> _start() async {
+    final session = ref.read(linuxProvider).session;
+    if (session == null) return;
+    final bridge = ref.read(linuxBridgeProvider);
+    setState(() => _busy = true);
+    try {
+      var r = await bridge.desktopAction('start', session.id);
+      if (r['ok'] != true && r['code'] == 'desktop_packages_missing') {
+        if (mounted) setState(() => _status = '首次启动需要安装桌面组件（XFCE 等），正在安装，需联网…');
+        await bridge.packages(session.id, 'update');
+        await bridge.packages(session.id, 'install', packages: desktopPackages);
+        if (mounted) setState(() => _status = '桌面组件装完，正在启动 XFCE…');
+        r = await bridge.desktopAction('start', session.id);
+      }
+      if (r['ok'] == true) {
+        _startPolling();
+        if (mounted) setState(() => _status = '正在显示桌面');
+      } else if (mounted) {
+        setState(() => _status = '启动失败：${r['code']}');
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   Future<void> _call(String action) async {
     final session = ref.read(linuxProvider).session;
@@ -68,7 +96,7 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
             padding: const EdgeInsets.all(8),
             child: Wrap(spacing: 8, children: [
               FilledButton(
-                onPressed: _busy || session == null ? null : () => _call('start'),
+                onPressed: _busy || session == null ? null : () => unawaited(_start()),
                 child: const Text('启动 XFCE'),
               ),
               OutlinedButton(
@@ -77,6 +105,8 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
               ),
             ]),
           ),
+          if (_status.isNotEmpty)
+            Padding(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4), child: Text(_status)),
           if (session == null)
             const Padding(padding: EdgeInsets.all(16), child: Text('请先在 Linux 工作台启动会话')),
           Expanded(

@@ -5,6 +5,13 @@ import 'linux_models.dart';
 /// 与 Kotlin `LinuxPlugin` 的 MethodChannel 桥。
 class LinuxBridge {
   static const _methods = MethodChannel('dsh/linux');
+  static const _events = EventChannel('dsh/linux/events');
+
+  /// 客体安装进度等事件（Kotlin 侧直接发 Map）。
+  Stream<Map<Object?, Object?>> progress() => _events
+      .receiveBroadcastStream()
+      .where((e) => e is Map)
+      .map((e) => (e as Map).cast<Object?, Object?>());
 
   Future<LinuxCapabilities> capabilities({String? rootfs}) async {
     final raw = await _methods.invokeMapMethod<Object?, Object?>('capabilities', {'rootfs': rootfs});
@@ -24,6 +31,12 @@ class LinuxBridge {
 
   Future<Map<Object?, Object?>> installRootfs(String archive) async {
     final raw = await _methods.invokeMapMethod<Object?, Object?>('installRootfs', {'archive': archive});
+    return raw ?? const {};
+  }
+
+  /// 解压 APK 自带的 Debian 13 归档，不用用户提供路径或存储权限。
+  Future<Map<Object?, Object?>> installBundledRootfs() async {
+    final raw = await _methods.invokeMapMethod<Object?, Object?>('installBundledRootfs');
     return raw ?? const {};
   }
 

@@ -51,3 +51,6 @@ site/build/
 runtime/ohos/process/build/
 # NodeMobile, the runtime archive and addon sources: tooling/ios/prepare-engine.sh
 app/ios/Engine/
+
+# bundled Debian 13 rootfs is fetched into the APK at build time
+app/android/app/src/main/assets/linux/

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../linux/linux_packages.dart';
 import '../../linux/linux_state.dart';
 
 class LinuxSoftwarePage extends ConsumerStatefulWidget {
@@ -13,12 +14,6 @@ class _LinuxSoftwarePageState extends ConsumerState<LinuxSoftwarePage> {
   final _install = TextEditingController();
   String _output = '';
 
-  /// 客体里跑桌面所需的包，和 runtime/linux/guest-packages.sh 保持一致。
-  static const _desktopPackages = [
-    'xfce4', 'xfce4-terminal', 'dbus-x11', 'xauth', 'x11-utils', 'x11-xserver-utils',
-    'xvfb', 'xdotool', 'imagemagick', 'fontconfig', 'fonts-noto-cjk', 'mesa-utils', 'pulseaudio',
-  ];
-
   Future<void> _run(Future<Map<Object?, Object?>> Function() call) async {
     final r = await call();
     if (!mounted) return;
@@ -27,7 +22,7 @@ class _LinuxSoftwarePageState extends ConsumerState<LinuxSoftwarePage> {
 
   Future<void> _installDesktop(String session) async {
     await _run(() => ref.read(linuxBridgeProvider).packages(session, 'update'));
-    await _run(() => ref.read(linuxBridgeProvider).packages(session, 'install', packages: _desktopPackages));
+    await _run(() => ref.read(linuxBridgeProvider).packages(session, 'install', packages: desktopPackages));
   }
 
   @override

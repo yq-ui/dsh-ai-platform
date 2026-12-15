@@ -24,17 +24,29 @@ class LinuxWorkbenchPage extends ConsumerStatefulWidget {
 class _LinuxWorkbenchPageState extends ConsumerState<LinuxWorkbenchPage> {
   final _command = TextEditingController();
   final _archive = TextEditingController();
+  StreamSubscription<Map<Object?, Object?>>? _progress;
+  double? _ratio;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(ref.read(linuxProvider.notifier).refresh());
+      if (!mounted) return;
+      unawaited(ref.read(linuxProvider.notifier).ensureSystem());
+      _progress = ref.read(linuxBridgeProvider).progress().listen((event) {
+        if (event['event'] != 'installProgress') return;
+        final read = event['read'];
+        final total = event['total'];
+        if (read is num && total is num && total > 0 && mounted) {
+          setState(() => _ratio = read / total);
+        }
+      });
     });
   }
 
   @override
   void dispose() {
+    _progress?.cancel();
     _command.dispose();
     _archive.dispose();
     super.dispose();
@@ -75,7 +87,7 @@ class _LinuxWorkbenchPageState extends ConsumerState<LinuxWorkbenchPage> {
         actions: [
           IconButton(
             tooltip: '刷新',
-            onPressed: view.busy ? null : () => unawaited(controller.refresh()),
+            onPressed: view.busy ? null : () => unawaited(controller.ensureSystem()),
             icon: const Icon(AppIcons.refresh),
           ),
         ],
@@ -88,6 +100,45 @@ class _LinuxWorkbenchPageState extends ConsumerState<LinuxWorkbenchPage> {
               padding: const EdgeInsets.only(bottom: 12),
               child: Text(view.error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
             ),
+          _Section(
+            title: '系统版本',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(value: 'native', label: Text('原生版')),
+                    ButtonSegment(value: 'full', label: Text('完整版')),
+                  ],
+                  selected: {view.system},
+                  onSelectionChanged: view.busy
+                      ? null
+                      : (selection) => unawaited(controller.selectSystem(selection.first)),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  view.system == 'native'
+                      ? '原生版：App 自带的 Ubuntu 24.04，DSH 引擎就在里面跑；不含桌面组件。'
+                      : '完整版：内置 Debian 13（trixie），首次打开自动解压安装，systemd、apt、sudo 都在。',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                if (view.installing)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        LinearProgressIndicator(value: _ratio),
+                        const SizedBox(height: 4),
+                        Text(_ratio == null
+                            ? '正在解压内置 Debian 13…'
+                            : '正在解压内置 Debian 13… ${(_ratio! * 100).round()}%'),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
           _Section(
             title: '设备能力',
             child: Column(
@@ -120,7 +171,7 @@ class _LinuxWorkbenchPageState extends ConsumerState<LinuxWorkbenchPage> {
             ),
           ),
           _Section(
-            title: 'Debian 13 RootFS',
+            title: '完整版 · Debian 13',
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -141,10 +192,15 @@ class _LinuxWorkbenchPageState extends ConsumerState<LinuxWorkbenchPage> {
                       onPressed: view.busy ? null : () async {
                         final path = _archive.text.trim();
                         if (path.isEmpty) return;
-                        await ref.read(linuxBridgeProvider).installRootfs(path);
+                        final r = await ref.read(linuxBridgeProvider).installRootfs(path);
                         await controller.refresh();
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                            content: Text(r['ok'] == true ? 'Debian 13 已安装' : '安装失败：${r['code']}'),
+                          ));
+                        }
                       },
-                      child: const Text('安装'),
+                      child: const Text('手动安装'),
                     ),
                     const SizedBox(width: 8),
                     OutlinedButton(

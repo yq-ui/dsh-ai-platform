@@ -14,6 +14,8 @@ class LinuxCapabilities {
     this.rootChannel = '',
     this.rootError = '',
     this.rootAttempts = '',
+    this.nativeReady = false,
+    this.nativeRootfs = '',
   });
 
   final bool rootAvailable;
@@ -29,6 +31,8 @@ class LinuxCapabilities {
   final String rootChannel;
   final String rootError;
   final String rootAttempts;
+  final bool nativeReady;
+  final String nativeRootfs;
 
   static bool _b(Object? v) => v == true;
   static String _s(Object? v, [String fallback = '']) => v is String ? v : fallback;
@@ -47,6 +51,8 @@ class LinuxCapabilities {
     rootChannel: _s(raw['rootChannel']),
     rootError: _s(raw['rootError']),
     rootAttempts: _s(raw['rootAttempts']),
+    nativeReady: _b(raw['nativeReady']),
+    nativeRootfs: _s(raw['nativeRootfs']),
   );
 }
 
