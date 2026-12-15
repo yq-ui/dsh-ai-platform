@@ -3,14 +3,14 @@
 | 项 | 值 |
 |---|---|
 | 文件 | `dsh-ai-platform-arm64.apk` |
-| 大小 | 468,935,072 字节 |
-| SHA-256 | `d3fb13c1a51e871ea3ed058d4a074330d686af1837075a31aa6fd8bac78ecbad` |
+| 大小 | 468,929,990 字节 |
+| SHA-256 | `ab726ede43309327f33de81c829e0c2737f389f31ad803e7a05426a1a4f0dc16` |
 | 包名 | `io.github.ccch1mneyyy.dsh_app.test`（side 版，与正式版 `io.github.ccch1mneyyy.dsh_app` 并存，数据独立） |
 | 应用名 | `DSH AI Platform` |
 | 版本 | 1.9.2+1，minSdk 26，targetSdk 28，arm64-v8a |
 | 签名 | Android Debug，证书 SHA-256 `E6:6F:5C:20:05:DC:2D:AE:49:9A:4C:CB:06:F7:31:7E:C4:BB:41:2B:A8:07:C4:64:19:CA:A7:6E:E9:41:97:DC`（固定 `ci/debug.keystore`，后续构建同签名可原地升级） |
-| 构建 | GitHub Actions run `49576328220`（源码 `yq-ui/dsh-ai-platform@6384fad6`） |
-| 内容 | **完整版 Debian 13 内置**（`assets/linux/debian_13_rootfs.tar.xz`，85,009,380 字节）、原生版 Ubuntu 24.04 运行时、proot 4 件套、Box64、Linux 工作台（「当前系统」卡片显示真实 os-release 标识、一键启动完整版/原生版按钮、自动解压、自动起会话、进度条）、Root 多通道检测与刷新、桌面一键自动装组件、MCP 工具中心、BOT 团队预设页 |
+| 构建 | GitHub Actions run `49591401520`（源码 `yq-ui/dsh-ai-platform@ab8e1b46`，自定义构建） |
+| 内容 | **完整版 Debian 13 内置**（`assets/linux/debian_13_rootfs.tar.xz`，85,009,380 字节）、原生版 Ubuntu 24.04 运行时、proot 4 件套、Box64、Linux 工作台（「当前系统」卡片显示真实 os-release 标识、一键启动完整版/原生版按钮、自动解压、自动起会话、进度条）、Root 多通道检测与刷新、桌面一键自动装组件、MCP 工具中心、BOT 团队预设页；自构版已去掉首次「认准官方下载渠道」页、「使用与隐私说明」弹层、设置「帮助与关于」整组、远程更新入口 |
 
 验包：runtime manifest、rootfs 归档、4 个 proot `.so` 全部存在；Debian 归档（85 MB）已通过 SHA-256 校验；side 包名 `.test`；应用名 `DSH AI Platform`。
 
@@ -24,12 +24,13 @@ adb install -r dsh-ai-platform-arm64.apk
 
 ## 完整 Linux（Debian 13）
 
-打开 `DSH AI Platform` → 设置里搜索 `Linux` → Linux 环境 → 工作台顶部「系统版本」保持「完整版」。
+打开 `DSH AI Platform` → 设置里搜索 `Linux` → Linux 环境。
 
-- 不用点安装、不用填路径、不用给存储权限。第一次打开工作台自动把内置的 Debian 13 解压进应用私有目录（约 418 MB），进度条跑完自动起会话。
-- 工作台顶部可切「原生版」（App 自带的 Ubuntu 24.04，不用安装，不含桌面组件）或「完整版」（Debian 13，默认）。
-- 执行命令区直接是完整 Debian 的 root shell；首次启动会话会修 DNS、把 apt 源换成清华镜像。
-- 点「Linux 桌面」→「启动 XFCE」，缺少 XFCE/Xvfb/xdotool/imagemagick 时会自动 apt 安装（需联网，首次较慢）。
+- 顶部「当前系统」卡片直接显示是不是完整版（完整版 · Debian 13 / 原生版 · Ubuntu 24.04），并显示从 `/etc/os-release` 读出的系统标识。
+- 点「一键启动完整版 Linux（Debian 13）」：没装过自动解压内置归档、自动起会话，不用点安装、不用填路径、不用给存储权限。
+- 旁边可切「原生版」（App 自带 Ubuntu 24.04，不含桌面组件）。
+- 点「Linux 桌面」→「一键进入桌面」，自动准备完整版并自动 apt 安装 XFCE/xvfb/xdotool（需联网，首次较慢）。
+- apt 源自动换清华镜像（HTTP）、自动补 DNS；apt 超时 30 分钟，会话命令上限 40 分钟。
 
 ## 说明
 
