@@ -125,7 +125,6 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
   Widget build(BuildContext context) {
     final view = ref.watch(linuxProvider);
     final session = view.session;
-    final scheme = Theme.of(context).colorScheme;
     final title = view.activeFull
         ? '完整版 Debian 13'
         : (session != null ? '原生版 Ubuntu' : '未准备');
