@@ -11,6 +11,9 @@ class LinuxCapabilities {
     this.abi = '',
     this.androidRelease = '',
     this.selectedMode = 'proot',
+    this.rootChannel = '',
+    this.rootError = '',
+    this.rootAttempts = '',
   });
 
   final bool rootAvailable;
@@ -23,6 +26,9 @@ class LinuxCapabilities {
   final String abi;
   final String androidRelease;
   final String selectedMode;
+  final String rootChannel;
+  final String rootError;
+  final String rootAttempts;
 
   static bool _b(Object? v) => v == true;
   static String _s(Object? v, [String fallback = '']) => v is String ? v : fallback;
@@ -38,6 +44,9 @@ class LinuxCapabilities {
     abi: _s(raw['abi']),
     androidRelease: _s(raw['androidRelease']),
     selectedMode: _s(raw['selectedMode'], 'proot'),
+    rootChannel: _s(raw['rootChannel']),
+    rootError: _s(raw['rootError']),
+    rootAttempts: _s(raw['rootAttempts']),
   );
 }
 

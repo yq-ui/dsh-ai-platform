@@ -11,6 +11,12 @@ class LinuxBridge {
     return LinuxCapabilities.fromMap(raw ?? const {});
   }
 
+  /// 清掉缓存过的 su 通道，重新把所有 root 通道试一遍。
+  Future<LinuxCapabilities> refreshRoot({String? rootfs}) async {
+    final raw = await _methods.invokeMapMethod<Object?, Object?>('refreshRoot', {'rootfs': rootfs});
+    return LinuxCapabilities.fromMap(raw ?? const {});
+  }
+
   Future<LinuxRootfsStatus> rootfsStatus() async {
     final raw = await _methods.invokeMapMethod<Object?, Object?>('rootfsStatus');
     return LinuxRootfsStatus.fromMap(raw ?? const {});

@@ -8,6 +8,12 @@ APK 里打的是运行 DSH 引擎用的 Ubuntu 24.04（`assets/runtime/rootfs-ar
 设置 → 顶部搜索框输入 `Linux` → 选「Linux 环境」（打开后标题是 Linux 工作台）。
 工作台里「进入完整系统」一排按钮直接进 桌面 / 软件中心 / 图形设置 / 日志 / 权限 / 快照。
 
+## Root 检测
+
+工作台「设备能力」里的「刷新 Root 检测（重试全部通道）」会清掉缓存的 su 通道，把手机上的 su 二进制按常见安装位置（/system/bin、/system/xbin、/su/bin、/sbin、/debug_ramdisk、/data/adb/magisk、/data/adb/ksu、/vendor/bin、/product/bin、/system_ext/bin）逐个找出来，每个再依次试 `su -c`、`su 0 sh -c`、`su -- sh -c`、`su root -c` 这四种写法，用 `id -u` 是否为 0 判定通道可用。找到的那一条显示在「Root 通道」，所有尝试和失败原因显示在下方，方便对着管理器看。
+
+探测只跑 `id -u`、读 `/sys/fs/selinux/enforce`、`readlink /proc/self/ns/mnt`、`unshare -m/-p/-U` 这几条只读命令；不写系统分区，不装任何服务，不改你的 root 管理器配置。某条 su 在 12 秒内没返回（多半是管理器弹授权框）就跳过这个二进制剩下的写法，不会连续弹框。
+
 ## 步骤
 
 1. 归档放到手机：`/storage/emulated/0/Download/debian_13_rootfs.tar.xz` 或 `/storage/emulated/0/MT2/ding智能开发/debian_13_rootfs.tar.xz`。

@@ -49,6 +49,18 @@ class LinuxController extends Notifier<LinuxView> {
     }
   }
 
+  /// 重新探测 root：不沿用上次结果，把每条 su 通道再走一遍。
+  Future<void> refreshCapabilities() async {
+    state = state.copyWith(busy: true, error: null);
+    try {
+      final rootfs = await _bridge.rootfsStatus();
+      final capabilities = await _bridge.refreshRoot(rootfs: rootfs.installed ? rootfs.rootfs : null);
+      state = state.copyWith(busy: false, rootfs: rootfs, capabilities: capabilities);
+    } catch (e) {
+      state = state.copyWith(busy: false, error: e.toString());
+    }
+  }
+
   Future<void> start({String mode = 'auto'}) async {
     final rootfs = state.rootfs ?? await _bridge.rootfsStatus();
     if (!rootfs.installed) {

@@ -94,12 +94,28 @@ class _LinuxWorkbenchPageState extends ConsumerState<LinuxWorkbenchPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _Row('Root', caps == null ? '—' : (caps.rootAvailable ? '可用' : '不可用')),
+                _Row('Root 通道', caps == null || caps.rootChannel.isEmpty ? '—' : caps.rootChannel),
                 _Row('SELinux', caps == null ? '—' : (caps.selinuxEnforcing ? 'Enforcing' : '未强制')),
                 _Row('Mount namespace', caps == null ? '—' : (caps.mountNamespaceIsolated ? '可用' : '不可用')),
                 _Row('PID namespace', caps == null ? '—' : (caps.pidNamespaceAvailable ? '可用' : '不可用')),
                 _Row('User namespace', caps == null ? '—' : (caps.userNamespaceAvailable ? '可用' : '不可用')),
                 _Row('CHROOT 可执行', caps == null ? '—' : (caps.chrootExecWorks ? '是' : '否')),
                 _Row('推荐模式', caps?.selectedMode ?? '—'),
+                if (caps != null && caps.rootError.isNotEmpty)
+                  _Row('Root 探测错误', caps.rootError),
+                if (caps != null && caps.rootAttempts.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: SelectableText(
+                      caps.rootAttempts,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                const SizedBox(height: 8),
+                OutlinedButton(
+                  onPressed: view.busy ? null : () => unawaited(controller.refreshCapabilities()),
+                  child: const Text('刷新 Root 检测（重试全部通道）'),
+                ),
               ],
             ),
           ),

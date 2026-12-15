@@ -45,3 +45,4 @@ ts	phase	decision	why	evidence	result
 	已推送
 2026-12-15T11:30:00Z	coexist	与用户现有 io.github.ccch1mneyyy.dsh_app 共存：side build 包名 .test 不变，应用名改为 DSH AI Platform 便于区分，并提交 ci/debug.keystore 让每次构建同签名可原地升级	用户要求新 APK 与已装 DSH 共存	commit a9ec584 + aa068ab; build run 49417132888 success (runtime=true)	成功，待真机安装验证
 2026-12-15T11:10:00Z	linux-access	Linux 工作台加 parent=hub 使其可被设置搜索找到；子页加标题与工作台按钮导航；CHROOT 增加 /proc /dev /sys 挂载与更严探测；会话启动补 resolv.conf；apt 超时 600s；软件页一键装桌面组件
+2026-12-15T12:00:00Z	root-detect	重写 RootHelper：去掉 app_process 依赖，改直接 su 通道；按常见路径枚举 su 二进制×4种调用姿势只读探测 id -u；工作台新增 Root 通道/错误/探测记录与「刷新 Root 检测」按钮；探到 uid=0 才标 root 可用	用户已授权 root 但应用显示不可用；原实现依赖 app_process+最小环境，容易失败	LinuxRootHelper.kt 重写；LinuxSessionManager.refreshCapabilities；LinuxPlugin refreshRoot；Dart bridge/state/model/UI	云端构建与真机验证待做

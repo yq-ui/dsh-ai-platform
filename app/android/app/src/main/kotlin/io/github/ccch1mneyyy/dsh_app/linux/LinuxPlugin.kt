@@ -48,6 +48,7 @@ class LinuxPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel
             val reply: Map<String, Any?> = try {
                 when (call.method) {
                     "capabilities" -> manager.capabilities(call.argument<String>("rootfs"))
+                    "refreshRoot" -> manager.refreshCapabilities(call.argument<String>("rootfs"))
                     "rootfsStatus" -> installer.status()
                     "installRootfs" -> {
                         val archive = File(call.argument<String>("archive") ?: "")

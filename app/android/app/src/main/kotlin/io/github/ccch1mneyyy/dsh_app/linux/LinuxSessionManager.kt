@@ -21,16 +21,30 @@ class LinuxSessionManager(private val context: Context) {
     private val sessions = ConcurrentHashMap<String, LinuxSession>()
     private val tmpDir: File get() = File(context.cacheDir, "linux-tmp").also { it.mkdirs() }
 
-    fun capabilities(rootfs: String? = null): Map<String, Any?> {
+    fun capabilities(rootfs: String? = null): Map<String, Any?> = capabilities(rootfs, resetChannels = false)
+
+    /** 协议层刷新：清掉缓存过的通道，重新把所有 su 通道试一遍。 */
+    fun refreshCapabilities(rootfs: String? = null): Map<String, Any?> = capabilities(rootfs, resetChannels = true)
+
+    private fun capabilities(rootfs: String?, resetChannels: Boolean): Map<String, Any?> {
         val local = LinuxCapabilitiesProbe.local(context)
-        val probe = helper.probe() ?: return local.toMap() + mapOf("rootError" to "helper_unavailable")
+        if (resetChannels) helper.reset()
+        val probe = helper.probe()
+        if (!probe.optBoolean("ok")) {
+            return local.toMap() + mapOf(
+                "selectedMode" to "proot",
+                "rootError" to probe.optString("error", "root_probe_failed"),
+                "rootChannel" to "",
+                "rootAttempts" to probe.optString("attempts"),
+            )
+        }
         var chrootWorks = false
         if (probe.optInt("uid", -1) == 0 && rootfs != null && File(rootfs, "bin/sh").isFile) {
             // /proc 与 /dev/null 也要在，否则 shell 能跑、apt 却不能；缺一件就退回 proot。
             val test = helper.runCommand(
                 rootfs, listOf("/bin/sh", "-c", "test -r /proc/self/status && test -c /dev/null && uname -m"), 8_000,
             )
-            chrootWorks = test != null && test.optBoolean("ok") && test.optString("stdout").trim() == "aarch64"
+            chrootWorks = test.optBoolean("ok") && test.optString("stdout").trim() == "aarch64"
         }
         val caps = local.copy(
             rootAvailable = probe.optInt("uid", -1) == 0,
@@ -40,7 +54,11 @@ class LinuxSessionManager(private val context: Context) {
             userNamespaceAvailable = probe.optBoolean("userNamespaceAvailable"),
             chrootExecWorks = chrootWorks,
         )
-        return caps.toMap() + mapOf("selectedMode" to caps.selectedMode())
+        return caps.toMap() + mapOf(
+            "selectedMode" to caps.selectedMode(),
+            "rootChannel" to probe.optString("channel"),
+            "rootAttempts" to probe.optString("attempts"),
+        )
     }
 
     fun start(requestedMode: String, rootfs: String): Map<String, Any?> {
@@ -57,6 +75,7 @@ class LinuxSessionManager(private val context: Context) {
         if (mode == "chroot") {
             val caps = capabilities(root.path)
             if (caps["rootAvailable"] != true) return mapOf("ok" to false, "code" to "no_root")
+            if (caps["chrootExecWorks"] != true) return mapOf("ok" to false, "code" to "chroot_unverified")
         }
         ensureResolver(root)
         val id = "s_" + UUID.randomUUID().toString().take(8)
@@ -94,8 +113,11 @@ class LinuxSessionManager(private val context: Context) {
         if (command.isEmpty() || command.length > 8192) return mapOf("ok" to false, "code" to "bad_command")
         val timeout = timeoutMs.coerceIn(1_000L, 640_000L)
         return if (session.mode == "chroot") {
-            val response: JSONObject? = helper.runCommand(session.rootfs, listOf("/bin/sh", "-c", command), timeout)
-            if (response == null) return mapOf("ok" to false, "code" to "helper_unavailable")
+            val response: JSONObject = helper.runCommand(session.rootfs, listOf("/bin/sh", "-c", command), timeout)
+            val error = response.optString("error")
+            if (error.isNotEmpty()) {
+                return mapOf("ok" to false, "code" to error, "stderr" to response.optString("stderr"))
+            }
             mapOf(
                 "ok" to response.optBoolean("ok"),
                 "exitCode" to response.optInt("exitCode", -1),
