@@ -8,32 +8,25 @@
 //
 // 本模块只做文件接线，不执行任何插件代码。所有操作幂等；用户自己改过的技能目录
 // （没有 .dsh-bundled 标记）不会被覆盖，用户自己装的同名插件目录也不会被替换。
-import { existsSync } from 'node:fs';
+//
+// 针对 DSH 0.3.0-rc.1 的两条硬要求：
+//   1. profile 的 cordis.patch.yml 必须是顶层 YAML 数组，不能出现两个根节点；
+//      生成器的初始内容是「注释 + 空数组 []」，直接把 `- insert:` 接在 [] 后面会
+//      让启动解析失败并连败两次进入安全模式，所以这里先剥掉空数组行再写受管块。
+//   2. 旧插件在新 API 下可能在加载期抛错：D0 里 onBronze 已实测确认有一个坏插件
+//      （@cocofhu/anime-find 导入已移除的 settings API）会让 profile 报
+//      "did not activate"。把用户上报的坏插件留在启用位会让每次启动都失败，所以
+//      记到 profile 的 bundled-disabled.json 里，下次启动自动从 bundles 移出并记录原因。
+import { existsSync, readFileSync } from 'node:fs';
 import { cp, lstat, mkdir, readFile, readdir, readlink, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 const BLOCK_BEGIN = '# >>> dsh-ai-platform bundled plugins (managed)';
 const BLOCK_END = '# <<< dsh-ai-platform bundled plugins (managed)';
 const SKILL_MARKER = '.dsh-bundled';
+const DISABLED_FILE = 'bundled-disabled.json';
 
 const NON_BUNDLE_PATCH = `${BLOCK_BEGIN}
-- insert:
-    - id: model-policy
-      name: local-model-policy
-      config:
-        enabled: true
-        contextWindow: 100000000
-        inputModalities:
-          - text
-          - image
-        reasoningLevels:
-          - off
-          - low
-          - medium
-          - high
-          - xhigh
-          - max
-        defaultReasoningEffort: high
 - insert:
     - id: image-motion
       name: local-image-motion
@@ -110,7 +103,17 @@ async function writeJsonIfChanged(file, before, after) {
   return true;
 }
 
-async function registerPlugins(profileDir, bundleRoot, manifest) {
+// 已知在当前 DSH 0.3.0-rc.1 下加载即失败的插件（实测复现）：
+//   @cocofhu/anime-find 0.1.12 导入已不存在的 @deepseek-ai/dsh-settings 导出
+//   ds-bot / dsh-ops 读取 ctx.root 缺 inject 约束，属于加载期 Error
+// 这些在打包阶段已从 manifest.bundles 剔除；这个表兜底旧包/用户快照。
+const KNOWN_BAD = new Map([
+  ['@cocofhu/anime-find', '导入 @deepseek-ai/dsh-settings 已移除的导出 installSettingsSection（0.3.0-rc.1）'],
+  ['ds-bot', 'cordis 0.3 下读取 ctx.root 需要 inject，加载期抛错'],
+  ['dsh-ops', 'cordis 0.3 下读取 ctx.root 需要 inject，加载期抛错'],
+]);
+
+async function registerPlugins(profileDir, bundleRoot, manifest, knownBad = KNOWN_BAD) {
   const modules = join(profileDir, 'node_modules');
   await mkdir(modules, { recursive: true });
   const pkgFile = join(profileDir, 'package.json');
@@ -122,8 +125,21 @@ async function registerPlugins(profileDir, bundleRoot, manifest) {
   pkg.dsh ??= {};
   pkg.dsh.profile ??= {};
   pkg.dsh.profile.bundles ??= [];
-  const registered = [];
 
+  const disabledFile = join(profileDir, DISABLED_FILE);
+  const disabled = await readJson(disabledFile, null);
+  const bad = new Map(knownBad);
+  for (const [name, reason] of Object.entries(disabled?.bad ?? {})) {
+    if (!bad.has(name)) bad.set(name, String(reason));
+  }
+  const removed = [];
+  pkg.dsh.profile.bundles = pkg.dsh.profile.bundles.filter((name) => {
+    if (!bad.has(name)) return true;
+    removed.push(name);
+    return false;
+  });
+
+  const registered = [];
   const register = async (entry, asBundle) => {
     const target = join(bundleRoot, 'node_modules', entry.name);
     if (!existsSync(target)) return;
@@ -131,20 +147,30 @@ async function registerPlugins(profileDir, bundleRoot, manifest) {
     const spec = `link:${target}`;
     const current = pkg.dependencies[entry.name];
     if (typeof current !== 'string' || current.startsWith('link:')) pkg.dependencies[entry.name] = spec;
-    if (asBundle && !pkg.dsh.profile.bundles.includes(entry.name)) pkg.dsh.profile.bundles.push(entry.name);
+    if (asBundle && !bad.has(entry.name) && !pkg.dsh.profile.bundles.includes(entry.name)) {
+      pkg.dsh.profile.bundles.push(entry.name);
+    }
     registered.push(entry.name);
   };
   for (const entry of manifest.bundles ?? []) await register(entry, true);
   for (const entry of manifest.nonBundles ?? []) await register(entry, false);
 
-  if (before) await writeJsonIfChanged(pkgFile, before, pkg);
+  if (before || removed.length) await writeJsonIfChanged(pkgFile, before, pkg);
   else await writeJsonIfChanged(pkgFile, null, pkg);
+
+  if (removed.length) {
+    const badOut = { ...(disabled?.bad ?? {}) };
+    for (const name of removed) badOut[name] = bad.get(name) ?? '在引擎中激活失败';
+    await writeJsonIfChanged(disabledFile, disabled, { schema: 1, bad: badOut, removedAt: new Date().toISOString() });
+  }
 
   const compatFile = join(profileDir, 'compatibility.json');
   const compatBefore = await readJson(compatFile, null);
   const compat = compatBefore === null ? {} : structuredClone(compatBefore);
   let compatChanged = false;
   for (const [key, versions] of Object.entries(manifest.compat ?? {})) {
+    const name = key.slice(0, key.lastIndexOf('@'));
+    if (bad.has(name)) continue;
     const list = Array.isArray(compat[key]) ? compat[key] : [];
     for (const version of versions) {
       if (!list.includes(version)) {
@@ -154,7 +180,9 @@ async function registerPlugins(profileDir, bundleRoot, manifest) {
     }
     if (list.length) compat[key] = list;
   }
-  if (compatFile && (compatChanged || compatBefore === null)) await writeJsonIfChanged(compatFile, compatBefore, compat);
+  if (compatChanged || (compatBefore === null && Object.keys(compat).length)) {
+    await writeJsonIfChanged(compatFile, compatBefore, compat);
+  }
   return registered;
 }
 
@@ -181,10 +209,16 @@ async function ensureNonBundleRows(profileDir) {
   const file = join(profileDir, 'cordis.patch.yml');
   let text = existsSync(file) ? await readFile(file, 'utf8') : '';
   if (text.includes(BLOCK_BEGIN)) return false;
-  const trimmed = text.trim();
-  if (!trimmed || trimmed === '[]') text = NON_BUNDLE_PATCH;
-  else text = `${text.replace(/\s*$/, '\n')}${NON_BUNDLE_PATCH}`;
-  await writeFile(file, text, { mode: 0o600 });
+  // DSH 生成的初始 patch 文件是注释 + 空数组 `[]`；直接追加 `- insert:` 会让 YAML
+  // 变成两个根节点导致启动解析失败。去掉空数组行再追加受管块。
+  const lines = text.split(/\r?\n/);
+  const kept = lines.filter((line) => {
+    const t = line.trim();
+    return !(t === '[]' || t === '---' || t === '...');
+  });
+  const base = kept.join('\n').replace(/\s*$/, '');
+  const merged = base ? `${base}\n${NON_BUNDLE_PATCH}` : NON_BUNDLE_PATCH;
+  await writeFile(file, merged, { mode: 0o600 });
   return true;
 }
 
@@ -200,12 +234,13 @@ export async function installBundledContent({
   profileDir,
   bundleRoot = '/opt/dsh-go/bundled',
   logger = console,
+  knownBad = KNOWN_BAD,
 }) {
   const manifestPath = join(bundleRoot, 'manifest.json');
   if (!existsSync(manifestPath)) return { skipped: true };
   const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
   const skills = await copySkills(home, bundleRoot);
-  const plugins = await registerPlugins(profileDir, bundleRoot, manifest);
+  const plugins = await registerPlugins(profileDir, bundleRoot, manifest, knownBad);
   await materialize(home, bundleRoot, manifest);
   await ensureNonBundleRows(profileDir);
   logger?.log?.(`[dsh-app] bundled content: ${skills} skills, ${plugins.length} plugins`);
