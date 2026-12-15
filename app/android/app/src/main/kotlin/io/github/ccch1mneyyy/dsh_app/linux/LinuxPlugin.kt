@@ -44,6 +44,11 @@ class LinuxPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel
     override fun onCancel(arguments: Any?) { sink = null }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        // 进度查询不走单线程 worker：解压时 worker 被占着，走队列会让进度一直停在 0。
+        if (call.method == "installProgress") {
+            result.success(mapOf("ok" to true, "read" to manager.installRead, "total" to manager.installTotal))
+            return
+        }
         worker.execute {
             val reply: Map<String, Any?> = try {
                 when (call.method) {
@@ -58,6 +63,59 @@ class LinuxPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel
                         mapOf("ok" to r.ok, "code" to r.code, "rootfs" to r.rootfs)
                     }
                     "sessionStart" -> manager.start(call.argument<String>("mode") ?: "auto", call.argument<String>("rootfs") ?: "")
+                    "sessionInfo" -> {
+                        val list = manager.status()
+                        val first = list.firstOrNull()
+                        val firstRoot = first?.get("rootfs") as? String
+                        mapOf(
+                            "ok" to true,
+                            "session" to (first?.get("id") ?: ""),
+                            "mode" to (first?.get("mode") ?: ""),
+                            "rootfs" to (firstRoot ?: ""),
+                            "os" to (if (firstRoot != null) manager.osRelease(firstRoot) else ""),
+                            "full" to (firstRoot?.contains("/files/linux/") == true),
+                        )
+                    }
+                    // 一键完整版：缺安装就解压内置归档，再起会话，返回真实 OS 名。
+                    "readyFull" -> {
+                        if (!installer.installed()) {
+                            val r = manager.prepareBundled()
+                            if (r["ok"] != true) {
+                                mapOf("ok" to false, "code" to (r["code"] ?: "install_failed"), "full" to true, "os" to "", "mode" to "", "session" to "")
+                            } else {
+                                val started = manager.startFresh("auto", installer.rootfsDir.absolutePath)
+                                mapOf(
+                                    "ok" to started["ok"], "code" to (started["code"] ?: "ok"),
+                                    "session" to (started["session"] ?: ""), "mode" to (started["mode"] ?: ""),
+                                    "rootfs" to installer.rootfsDir.absolutePath,
+                                    "os" to (started["os"] ?: ""), "full" to true,
+                                )
+                            }
+                        } else {
+                            val started = manager.startFresh("auto", installer.rootfsDir.absolutePath)
+                            mapOf(
+                                "ok" to started["ok"], "code" to (started["code"] ?: "session_start_failed"),
+                                "session" to (started["session"] ?: ""), "mode" to (started["mode"] ?: ""),
+                                "rootfs" to installer.rootfsDir.absolutePath,
+                                "os" to (started["os"] ?: ""), "full" to true,
+                            )
+                        }
+                    }
+                    // 一键原生版：App 自带的 Ubuntu 运行环境起会话。
+                    "readyNative" -> {
+                        val native = File(appContext.filesDir, "runtime/rootfs")
+                        if (!File(native, "bin/sh").isFile) {
+                            mapOf("ok" to false, "code" to "native_not_ready", "full" to false, "os" to "", "mode" to "", "session" to "")
+                        } else {
+                            val started = manager.startFresh("proot", native.absolutePath)
+                            mapOf(
+                                "ok" to started["ok"], "code" to (started["code"] ?: "session_start_failed"),
+                                "session" to (started["session"] ?: ""), "mode" to (started["mode"] ?: ""),
+                                "rootfs" to native.absolutePath,
+                                "os" to (started["os"] ?: ""), "full" to false,
+                            )
+                        }
+                    }
                     "sessionStop" -> manager.stop(call.argument<String>("session") ?: "")
                     "sessionStatus" -> mapOf("ok" to true, "sessions" to manager.status())
                     "exec" -> manager.runCommand(call.argument<String>("session") ?: "", call.argument<String>("command") ?: "",

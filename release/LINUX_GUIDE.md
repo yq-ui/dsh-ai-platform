@@ -1,43 +1,53 @@
-# Linux 使用说明
+# Linux 使用说明（傻瓜式一键版）
 
-APK 里打了两套系统：
+APK 里已经内置两套系统：
 
-- **完整版**：Debian 13（trixie，arm64），归档 `debian_13_rootfs.tar.xz`（85,009,380 字节，SHA-256 `13e29f6099c3b805e84694507ede460c03886ffb364c03317272691cf84e6803`）随 APK 打包在 `assets/linux/`。第一次打开 Linux 工作台自动解压到应用私有目录，不需要用户填路径、点安装、给存储权限。
-- **原生版**：跑 DSH 引擎用的 Ubuntu 24.04（`assets/runtime/rootfs-arm64-v8a.tar.xz`，199,878,644 字节），首次启动自动解压；不含桌面组件。
+- **完整版**：Debian 13（trixie，arm64），归档 `assets/linux/debian_13_rootfs.tar.xz`（85,009,380 字节，SHA-256 `13e29f6099c3b805e84694507ede460c03886ffb364c03317272691cf84e6803`）。
+- **原生版**：App 自带的 Ubuntu 24.04（DSH 引擎自己用的环境，不含桌面）。
 
-## 系统切换
+不需要填路径、不需要点安装、不需要给存储权限。
 
-Linux 工作台最上面的「系统版本」有两个按钮：
+## 一键使用
 
-- **原生版**：直接用自带的 Ubuntu 24.04 起 PRoot 会话（App 自己就绪后可用）。
-- **完整版**（默认）：用内置的 Debian 13；没装过会自动解压、自动起会话，无需任何点击。
+设置里搜索 `Linux` → 打开「Linux 工作台」，最上面的「当前系统」卡片显示当前状态：
 
-切过去时旧会话自动停止，新系统自动准备好并启动会话。解压/安装进度会显示在开关下面。
+- **完整版 · Debian 13**：正在跑完整版；下面会显示从 `/etc/os-release` 读出的真实系统标识，例如 `Debian GNU/Linux 13 (trixie)`。
+- **原生版 · Ubuntu 24.04**：正在跑自带系统。
+- **未启动**：还没起会话。
 
-## 入口
+点 **一键启动完整版 Linux（Debian 13）**：
 
-设置 → 顶部搜索框输入 `Linux` → 选「Linux 环境」（打开后标题是 Linux 工作台）。
-工作台里「进入完整系统」一排按钮直接进 桌面 / 软件中心 / 图形设置 / 日志 / 权限 / 快照。
+1. 没装过时自动把内置 Debian 解压进应用私有目录（约 418 MB，进度条显示百分比），不用你操作；
+2. 解压完自动起会话；
+3. 卡片变成「完整版 · Debian 13」，并显示系统标识；Snackbar 也会提示已进入完整版。
+4. 不需要 root 也走 PRoot，能用；有 root 且设备支持 namespace 时自动走 CHROOT。
 
-## Root 检测
+旁边 **用原生版（App 自带 Ubuntu，不含桌面）** 直接起原生版会话。
 
-工作台「设备能力」里的「刷新 Root 检测（重试全部通道）」会清掉缓存的 su 通道，把手机上的 su 二进制按常见安装位置（/system/bin、/system/xbin、/su/bin、/sbin、/debug_ramdisk、/data/adb/magisk、/data/adb/ksu、/vendor/bin、/product/bin、/system_ext/bin）逐个找出来，每个再依次试 `su -c`、`su 0 sh -c`、`su -- sh -c`、`su root -c` 这四种写法，用 `id -u` 是否为 0 判定通道可用。找到的那一条显示在「Root 通道」，所有尝试和失败原因显示在下方，方便对着管理器看。
+## 图形桌面
 
-探测只跑 `id -u`、读 `/sys/fs/selinux/enforce`、`readlink /proc/self/ns/mnt`、`unshare -m/-p/-U` 这几条只读命令；不写系统分区，不装任何服务，不改你的 root 管理器配置。某条 su 在 12 秒内没返回（多半是管理器弹授权框）就跳过这个二进制剩下的写法，不会连续弹框。
+点 **Linux 桌面** → **一键进入桌面（自动准备系统与 XFCE）**：
 
-## 步骤
+- 没有会话时会先把完整版准备好；
+- 客体缺 XFCE/Xvfb/xdotool/imagemagick 时会自动 apt 安装（需联网，首次可能十几分钟），装完自动启动 XFCE；
+- 画面是 Xvfb 截屏流 1280×720，点击屏幕即点击，底部输入框输入文字点「发送」即键盘输入。
 
-1. 设置里搜索 `Linux` 打开「Linux 工作台」，系统版本保持「完整版」。
-2. 第一次打开时自动解压内置 Debian 13，进度条跑完会自动起会话（状态显示 `s_xxxxxxxx (proot)`）。之后每次打开只要几百毫秒刷新状态。
-3. 在「执行命令」里跑命令；`cat /etc/os-release` 应显示 Debian GNU/Linux 13 (trixie)。
-4. 启动会话时自动修 DNS（Debian 的 /etc/resolv.conf 指向 systemd-resolved，客人里没有 systemd）并把 apt 源换成清华镜像。
-5. 桌面：点「Linux 桌面」→「启动 XFCE」；客体缺少 XFCE/Xvfb/xdotool/imagemagick 时会自动 apt 安装（需联网，首次装包可能十几分钟），装完自动启动，不用先去软件中心。画面是 Xvfb 截图流（1280x720），点击和文字注入走 xdotool。
+## 其他功能
 
-手动路径安装（`自动查找` + `手动安装`）保留作为兜底：内置归档存在时一般用不到。
+工作台里按按钮直接进入：Linux 桌面 / 软件中心 / 图形设置 / 日志 / 权限 / 快照。
+「执行命令」里可以直接敲完整版 Debian 的命令（`cat /etc/os-release`、`apt-get update` 等）。
+
+「设备能力与高级选项」折叠着，需要诊断时才展开：Root 检测、会话 ID、停止会话、手动安装归档、安装 Box64。
+其中 **刷新 Root 检测** 会重新枚举 `/system/bin/su` 等所有 su 路径和 `su -c`、`su 0 sh -c`、`su -- sh -c`、`su root -c` 四种写法，只读探测，不改系统。
+
+## 系统调整（只动客体 rootfs）
+
+- 启动完整版会话时自动补 `/etc/resolv.conf` 的 DNS，并把 Debian apt 源换成清华镜像（HTTP，rootfs 无 CA 证书）。
+- apt 单次执行超时 30 分钟，会话命令上限 40 分钟。
+- 客体里的 systemd 不作为 init 启动；apt、sudo、systemd 单元文件可用。
 
 ## 限制
 
-- CHROOT 依赖内核 namespace 与 su 授权；不满足时自动降级 PRoot，命令和 apt 仍可用，但不是内核级隔离。
-- 桌面不是把 X11 嵌进 Android 视图，而是截图流；性能与原生 X11 不同。
-- Debian 归档不含桌面组件，首次启动桌面时自动联网安装。
-- 快照功能实现对 rootfs 目录打包；占用空间按实际 rootfs 大小算。
+- CHROOT 要求内核允许 mount/PID/user namespace，手机不支持时自动退回 PRoot，功能不受影响。
+- 桌面是截图流，不是原生 X11 嵌入。
+- 原生版会话直接操作 App 自带的 Ubuntu rootfs，改它可能影响 DSH 引擎，建议只用完整版做日常折腾。

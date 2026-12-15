@@ -9,7 +9,9 @@ class LinuxView {
   const LinuxView({
     this.busy = false,
     this.installing = false,
-    this.system = 'full',
+    this.activeOs = '',
+    this.activeFull = false,
+    this.activeMode = '',
     this.capabilities,
     this.rootfs,
     this.session,
@@ -20,8 +22,12 @@ class LinuxView {
   final bool busy;
   final bool installing;
 
-  /// 'full' = 完整版 Debian 13（内置归档，首次自动解压）；'native' = App 自带 Ubuntu 24.04。
-  final String system;
+  /// 当前会话实际跑的系统：PRETTY_NAME（/etc/os-release），例如 Debian GNU/Linux 13 (trixie)。
+  final String activeOs;
+
+  /// 当前会话是不是完整版 Debian 13。
+  final bool activeFull;
+  final String activeMode;
   final LinuxCapabilities? capabilities;
   final LinuxRootfsStatus? rootfs;
   final LinuxSession? session;
@@ -31,7 +37,9 @@ class LinuxView {
   LinuxView copyWith({
     bool? busy,
     bool? installing,
-    String? system,
+    String? activeOs,
+    bool? activeFull,
+    String? activeMode,
     LinuxCapabilities? capabilities,
     LinuxRootfsStatus? rootfs,
     Object? session = _unset,
@@ -40,10 +48,14 @@ class LinuxView {
   }) => LinuxView(
     busy: busy ?? this.busy,
     installing: installing ?? this.installing,
-    system: system ?? this.system,
+    activeOs: activeOs ?? this.activeOs,
+    activeFull: activeFull ?? this.activeFull,
+    activeMode: activeMode ?? this.activeMode,
     capabilities: capabilities ?? this.capabilities,
     rootfs: rootfs ?? this.rootfs,
-    session: identical(session, _unset) ? this.session : session as LinuxSession?,
+    session: identical(session, _unset)
+        ? this.session
+        : session as LinuxSession?,
     output: output ?? this.output,
     error: identical(error, _unset) ? this.error : error as String?,
   );
@@ -57,12 +69,24 @@ class LinuxController extends Notifier<LinuxView> {
   @override
   LinuxView build() => const LinuxView();
 
+  /// 打开页面时刷新：rootfs 状态、root/设备能力、当前会话实际系统。
+  Future<void> initPage() async {
+    await refresh();
+    await restoreSession();
+  }
+
   Future<void> refresh() async {
     state = state.copyWith(busy: true, error: null);
     try {
       final rootfs = await _bridge.rootfsStatus();
-      final capabilities = await _bridge.capabilities(rootfs: rootfs.installed ? rootfs.rootfs : null);
-      state = state.copyWith(busy: false, rootfs: rootfs, capabilities: capabilities);
+      final capabilities = await _bridge.capabilities(
+        rootfs: rootfs.installed ? rootfs.rootfs : null,
+      );
+      state = state.copyWith(
+        busy: false,
+        rootfs: rootfs,
+        capabilities: capabilities,
+      );
     } catch (e) {
       state = state.copyWith(busy: false, error: e.toString());
     }
@@ -73,94 +97,113 @@ class LinuxController extends Notifier<LinuxView> {
     state = state.copyWith(busy: true, error: null);
     try {
       final rootfs = await _bridge.rootfsStatus();
-      final capabilities = await _bridge.refreshRoot(rootfs: rootfs.installed ? rootfs.rootfs : null);
-      state = state.copyWith(busy: false, rootfs: rootfs, capabilities: capabilities);
+      final capabilities = await _bridge.refreshRoot(
+        rootfs: rootfs.installed ? rootfs.rootfs : null,
+      );
+      state = state.copyWith(
+        busy: false,
+        rootfs: rootfs,
+        capabilities: capabilities,
+      );
     } catch (e) {
       state = state.copyWith(busy: false, error: e.toString());
     }
   }
 
-  /// 准备当前选中的系统并自动起会话：完整版缺安装就先解压内置归档，原生版直接用自带 rootfs。
-  Future<void> ensureSystem() async {
-    final system = state.system;
-    await refresh();
-    if (!ref.mounted) return;
-    if (system == 'native') {
-      final caps = state.capabilities;
-      if (caps == null || !caps.nativeReady) {
-        state = state.copyWith(error: 'native_not_ready');
-        return;
-      }
-      if (state.session == null) await _startNative();
-      return;
+  /// 应用重启后页面能认出上次的会话，并显示它实际是哪套系统。
+  Future<void> restoreSession() async {
+    try {
+      final info = await _bridge.sessionInfo();
+      final id = info['session'];
+      if (id is! String || id.isEmpty) return;
+      final mode = info['mode'] is String ? info['mode'] as String : 'proot';
+      final rootfs = info['rootfs'] is String ? info['rootfs'] as String : '';
+      state = state.copyWith(
+        session: LinuxSession(id: id, mode: mode, rootfs: rootfs),
+        activeOs: info['os'] is String ? info['os'] as String : '',
+        activeFull: info['full'] == true,
+        activeMode: mode,
+      );
+    } catch (_) {
+      // 读不到也不影响页面，只是显示未启动。
     }
-    if (state.rootfs?.installed != true) {
-      await _installBundled();
-      if (!ref.mounted) return;
-    }
-    if (state.rootfs?.installed == true && state.session == null) await start();
   }
 
-  /// 切换系统：停掉旧会话，准备新系统，自动起会话。
-  Future<void> selectSystem(String value) async {
-    if (state.system == value || state.busy) return;
-    if (state.session != null) await stop();
-    state = state.copyWith(system: value, session: null, error: null, output: '');
-    await ensureSystem();
-  }
-
-  Future<void> _installBundled() async {
+  /// 一键完整版：没装就解压内置 Debian 13（不用填路径/点安装），再起会话并回报真实 OS 名。
+  Future<void> startFull() async {
+    if (state.busy) return;
     state = state.copyWith(busy: true, installing: true, error: null);
     try {
-      final r = await _bridge.installBundledRootfs();
-      if (r['ok'] != true) {
-        state = state.copyWith(busy: false, installing: false, error: 'install_failed:${r['code']}');
+      final r = await _bridge.readyFull();
+      if (!r.ok || r.sessionId.isEmpty) {
+        state = state.copyWith(
+          busy: false,
+          installing: false,
+          error: _describe('完整版', r.code),
+        );
         return;
       }
+      state = state.copyWith(
+        busy: false,
+        installing: false,
+        session: LinuxSession(id: r.sessionId, mode: r.mode, rootfs: ''),
+        activeOs: r.os,
+        activeFull: r.full,
+        activeMode: r.mode,
+      );
     } catch (e) {
-      state = state.copyWith(busy: false, installing: false, error: e.toString());
-      return;
-    }
-    await refresh();
-    state = state.copyWith(installing: false);
-  }
-
-  Future<void> _startNative() async {
-    final caps = state.capabilities;
-    if (caps == null || !caps.nativeReady) {
-      state = state.copyWith(error: 'native_not_ready');
-      return;
-    }
-    state = state.copyWith(busy: true, error: null);
-    try {
-      final session = await _bridge.startSession(mode: 'proot', rootfs: caps.nativeRootfs);
-      state = session == null
-        ? state.copyWith(busy: false, error: 'session_start_failed')
-        : state.copyWith(busy: false, session: session);
-    } catch (e) {
-      state = state.copyWith(busy: false, error: e.toString());
+      state = state.copyWith(
+        busy: false,
+        installing: false,
+        error: _describe('完整版', e.toString()),
+      );
     }
   }
 
-  Future<void> start({String mode = 'auto'}) async {
-    if (state.system == 'native') {
-      await _startNative();
-      return;
-    }
-    final rootfs = state.rootfs ?? await _bridge.rootfsStatus();
-    if (!rootfs.installed) {
-      state = state.copyWith(error: 'rootfs_not_installed');
-      return;
-    }
-    state = state.copyWith(busy: true, error: null);
+  /// 一键原生版：App 自带的 Ubuntu 24.04，不装任何东西，起会话即用。
+  Future<void> startNative() async {
+    if (state.busy) return;
+    state = state.copyWith(busy: true, installing: false, error: null);
     try {
-      final session = await _bridge.startSession(mode: mode, rootfs: rootfs.rootfs);
-      state = session == null
-        ? state.copyWith(busy: false, error: 'session_start_failed')
-        : state.copyWith(busy: false, session: session);
+      final r = await _bridge.readyNative();
+      if (!r.ok || r.sessionId.isEmpty) {
+        state = state.copyWith(busy: false, error: _describe('原生版', r.code));
+        return;
+      }
+      state = state.copyWith(
+        busy: false,
+        session: LinuxSession(id: r.sessionId, mode: r.mode, rootfs: ''),
+        activeOs: r.os,
+        activeFull: r.full,
+        activeMode: r.mode,
+      );
     } catch (e) {
-      state = state.copyWith(busy: false, error: e.toString());
+      state = state.copyWith(
+        busy: false,
+        error: _describe('原生版', e.toString()),
+      );
     }
+  }
+
+  /// 需要完整版时确保它有会话；已有完整版会话时直接复用。
+  Future<bool> ensureFull() async {
+    if (state.session != null && state.activeFull) return true;
+    await startFull();
+    return state.session != null && state.activeFull;
+  }
+
+  Future<LinuxExecResult?> exec(String command) async {
+    final session = state.session;
+    if (session == null) {
+      state = state.copyWith(error: '还没有启动系统，先点「一键启动完整版 Linux」');
+      return null;
+    }
+    final result = await _bridge.exec(session.id, command);
+    state = state.copyWith(
+      output:
+          result.stdout + (result.stderr.isEmpty ? '' : '\n${result.stderr}'),
+    );
+    return result;
   }
 
   Future<void> stop() async {
@@ -169,20 +212,34 @@ class LinuxController extends Notifier<LinuxView> {
     try {
       await _bridge.stopSession(session.id);
     } finally {
-      state = state.copyWith(session: null);
+      state = state.copyWith(
+        session: null,
+        activeOs: '',
+        activeFull: false,
+        activeMode: '',
+      );
     }
   }
 
-  Future<LinuxExecResult?> exec(String command) async {
-    final session = state.session;
-    if (session == null) {
-      state = state.copyWith(error: 'no_session');
-      return null;
+  String _describe(String kind, String code) {
+    switch (code) {
+      case 'no_su_channel':
+        return '$kind启动失败：没有可用的 root 通道（系统设置里给本应用授予 root 后重试）';
+      case 'native_not_ready':
+        return '原生版还没就绪：先让 App 引擎启动完成（DSH 自己的 Ubuntu 环境就绪后再试）';
+      case 'chroot_unverified':
+        return '$kind启动失败：chroot 校验未通过，换 proot 也不行（可点刷新 Root 检测）';
+      case 'install_failed':
+      case 'sha256_mismatch':
+      case 'size_mismatch':
+      case 'archive_missing':
+        return '内置完整版解压失败（$code），可点页面下方「设备能力与高级选项」里的手动安装兜底';
+      default:
+        return '$kind启动失败：$code';
     }
-    final result = await _bridge.exec(session.id, command);
-    state = state.copyWith(output: result.stdout + (result.stderr.isEmpty ? '' : '\n${result.stderr}'));
-    return result;
   }
 }
 
-final linuxProvider = NotifierProvider<LinuxController, LinuxView>(LinuxController.new);
+final linuxProvider = NotifierProvider<LinuxController, LinuxView>(
+  LinuxController.new,
+);

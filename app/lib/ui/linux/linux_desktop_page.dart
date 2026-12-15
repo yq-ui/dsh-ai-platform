@@ -7,9 +7,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../linux/linux_packages.dart';
 import '../../linux/linux_state.dart';
 
-/// Linux 桌面：客体 Xvfb + XFCE 的画面轮询显示，触摸点击与文本注入。
+/// Linux 桌面：一键自动准备完整版 Debian + XFCE，画面按截屏流显示，点击/文本经 xdotool 注入。
 class LinuxDesktopPage extends ConsumerStatefulWidget {
   const LinuxDesktopPage({super.key});
+
   @override
   ConsumerState<LinuxDesktopPage> createState() => _LinuxDesktopPageState();
 }
@@ -23,39 +24,74 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
   String _status = '';
   final _text = TextEditingController();
 
-  /// 一键启动：客体没装 XFCE/Xvfb 时先自动 apt 装好再启动，不用再去软件中心。
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(ref.read(linuxProvider.notifier).restoreSession());
+    });
+  }
+
+  /// 一键进入桌面：没有完整版会话就先解压+起会话，缺 XFCE/Xvfb 就自动 apt 安装，最后启动 XFCE。
   Future<void> _start() async {
-    final session = ref.read(linuxProvider).session;
-    if (session == null) return;
-    final bridge = ref.read(linuxBridgeProvider);
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _status = '正在准备完整版 Debian 13…';
+    });
     try {
+      final controller = ref.read(linuxProvider.notifier);
+      final ok = await controller.ensureFull();
+      if (!mounted) return;
+      if (!ok) {
+        final err = ref.read(linuxProvider).error ?? '完整版系统没有就绪';
+        setState(() => _status = err);
+        return;
+      }
+      final session = ref.read(linuxProvider).session;
+      if (session == null) {
+        setState(() => _status = '没有会话，请回 Linux 工作台重试');
+        return;
+      }
+      final bridge = ref.read(linuxBridgeProvider);
+      setState(() => _status = '正在启动 XFCE…');
       var r = await bridge.desktopAction('start', session.id);
       if (r['ok'] != true && r['code'] == 'desktop_packages_missing') {
-        if (mounted) setState(() => _status = '首次启动需要安装桌面组件（XFCE 等），正在安装，需联网…');
+        if (mounted)
+          setState(
+            () => _status = '首次进入桌面：正在自动安装 XFCE/xvfb/xdotool（需联网，可能十几分钟）…',
+          );
         await bridge.packages(session.id, 'update');
         await bridge.packages(session.id, 'install', packages: desktopPackages);
-        if (mounted) setState(() => _status = '桌面组件装完，正在启动 XFCE…');
+        if (mounted) setState(() => _status = '组件装完，正在启动 XFCE…');
         r = await bridge.desktopAction('start', session.id);
       }
+      if (!mounted) return;
       if (r['ok'] == true) {
         _startPolling();
-        if (mounted) setState(() => _status = '正在显示桌面');
-      } else if (mounted) {
+        setState(() => _status = '桌面已启动');
+      } else {
         setState(() => _status = '启动失败：${r['code']}');
       }
+    } catch (e) {
+      if (mounted) setState(() => _status = '启动失败：$e');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<void> _call(String action) async {
+  Future<void> _stop() async {
     final session = ref.read(linuxProvider).session;
     if (session == null) return;
     setState(() => _busy = true);
     try {
-      await ref.read(linuxBridgeProvider).desktopAction(action, session.id);
-      if (action == 'start') _startPolling();
+      await ref.read(linuxBridgeProvider).desktopAction('stop', session.id);
+      _timer?.cancel();
+      _timer = null;
+      if (mounted)
+        setState(() {
+          _frame = null;
+          _status = '桌面已停止';
+        });
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -87,68 +123,131 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
 
   @override
   Widget build(BuildContext context) {
-    final session = ref.watch(linuxProvider).session;
+    final view = ref.watch(linuxProvider);
+    final session = view.session;
+    final scheme = Theme.of(context).colorScheme;
+    final title = view.activeFull
+        ? '完整版 Debian 13'
+        : (session != null ? '原生版 Ubuntu' : '未准备');
+
     return Scaffold(
       appBar: AppBar(title: const Text('Linux 桌面')),
       body: Column(
         children: [
           Padding(
             padding: const EdgeInsets.all(8),
-            child: Wrap(spacing: 8, children: [
-              FilledButton(
-                onPressed: _busy || session == null ? null : () => unawaited(_start()),
-                child: const Text('启动 XFCE'),
-              ),
-              OutlinedButton(
-                onPressed: _busy || session == null ? null : () => _call('stop'),
-                child: const Text('停止'),
-              ),
-            ]),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                FilledButton(
+                  onPressed: _busy ? null : () => unawaited(_start()),
+                  child: const Text('一键进入桌面（自动准备系统与 XFCE）'),
+                ),
+                OutlinedButton(
+                  onPressed: _busy || session == null
+                      ? null
+                      : () => unawaited(_stop()),
+                  child: const Text('停止'),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: [
+                Text(
+                  '当前：$title',
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+                if (view.activeOs.isNotEmpty) ...[
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      view.activeOs,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ),
           if (_status.isNotEmpty)
-            Padding(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4), child: Text(_status)),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              child: Text(_status),
+            ),
           if (session == null)
-            const Padding(padding: EdgeInsets.all(16), child: Text('请先在 Linux 工作台启动会话')),
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: Text('点上面的按钮即可：会自动解压完整版 Debian 13 并启动 XFCE，不用自己去工作台安装。'),
+            ),
           Expanded(
-            child: LayoutBuilder(builder: (context, constraints) {
-              final frame = _frame;
-              if (frame == null) {
-                return const Center(child: Text('未收到画面（先启动 XFCE，客体需安装 xvfb、xdotool、imagemagick）'));
-              }
-              final scale = constraints.maxWidth / _guestWidth;
-              final height = _guestHeight * scale;
-              return GestureDetector(
-                onTapDown: (d) {
-                  final x = (d.localPosition.dx / scale).round().clamp(0, _guestWidth - 1);
-                  final y = (d.localPosition.dy / scale).round().clamp(0, _guestHeight - 1);
-                  _tap(x, y);
-                },
-                child: SizedBox(
-                  width: constraints.maxWidth,
-                  height: height,
-                  child: Image.memory(frame, fit: BoxFit.fill, gaplessPlayback: true),
-                ),
-              );
-            }),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final frame = _frame;
+                if (frame == null) {
+                  return Center(
+                    child: Text(
+                      session == null ? '还没有画面' : '还没有画面。点「一键进入桌面」，首次会自动安装桌面组件（xfce4、xvfb、xdotool、imagemagick 等）。',
+                      textAlign: TextAlign.center,
+                    ),
+                  );
+                }
+                final scale = constraints.maxWidth / _guestWidth;
+                final height = _guestHeight * scale;
+                return GestureDetector(
+                  onTapDown: (d) {
+                    final x = (d.localPosition.dx / scale).round().clamp(
+                      0,
+                      _guestWidth - 1,
+                    );
+                    final y = (d.localPosition.dy / scale).round().clamp(
+                      0,
+                      _guestHeight - 1,
+                    );
+                    _tap(x, y);
+                  },
+                  child: SizedBox(
+                    width: constraints.maxWidth,
+                    height: height,
+                    child: Image.memory(
+                      frame,
+                      fit: BoxFit.fill,
+                      gaplessPlayback: true,
+                    ),
+                  ),
+                );
+              },
+            ),
           ),
           Padding(
             padding: const EdgeInsets.all(8),
-            child: Row(children: [
-              Expanded(
-                child: TextField(
-                  controller: _text,
-                  decoration: const InputDecoration(labelText: '向客体注入文本'),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _text,
+                    decoration: const InputDecoration(labelText: '向桌面注入文本'),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              FilledButton(
-                onPressed: session == null ? null : () async {
-                  await ref.read(linuxBridgeProvider).desktopType(session.id, _text.text);
-                  _text.clear();
-                },
-                child: const Text('发送'),
-              ),
-            ]),
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: session == null
+                      ? null
+                      : () async {
+                          await ref
+                              .read(linuxBridgeProvider)
+                              .desktopType(session.id, _text.text);
+                          _text.clear();
+                        },
+                  child: const Text('发送'),
+                ),
+              ],
+            ),
           ),
         ],
       ),

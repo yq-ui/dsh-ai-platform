@@ -33,7 +33,20 @@ class LinuxSessionManager(private val context: Context) {
         return mapOf(
             "nativeReady" to ready,
             "nativeRootfs" to if (ready) native.canonicalPath else "",
+            "fullRootfs" to File(context.filesDir, "linux/debian13/rootfs").absolutePath,
         )
+    }
+
+    /** 读 rootfs 里 etc/os-release 的 PRETTY_NAME，证明会话落在哪套系统上。 */
+    fun osRelease(rootfs: String): String {
+        return try {
+            val f = File(rootfs, "etc/os-release")
+            if (!f.isFile) return ""
+            f.readLines().firstOrNull { it.startsWith("PRETTY_NAME=") }
+                ?.substringAfter('=')?.trim()?.trim('"') ?: ""
+        } catch (_: Exception) {
+            ""
+        }
     }
 
     private fun capabilities(rootfs: String?, resetChannels: Boolean): Map<String, Any?> {
@@ -91,7 +104,10 @@ class LinuxSessionManager(private val context: Context) {
         if (root.path.contains("/files/linux/")) ensureGuestNetwork(root)
         val id = "s_" + UUID.randomUUID().toString().take(8)
         sessions[id] = LinuxSession(id, mode, root.path, "running")
-        return mapOf("ok" to true, "session" to id, "mode" to mode, "rootfs" to root.path)
+        return mapOf(
+            "ok" to true, "session" to id, "mode" to mode, "rootfs" to root.path,
+            "os" to osRelease(root.path), "full" to root.path.contains("/files/linux/"),
+        )
     }
 
     /**
@@ -115,12 +131,48 @@ class LinuxSessionManager(private val context: Context) {
             if (sources.isFile) {
                 val text = sources.readText()
                 val replaced = text
-                    .replace("http://deb.debian.org/debian-security", "https://mirrors.tuna.tsinghua.edu.cn/debian-security")
-                    .replace("http://deb.debian.org/debian", "https://mirrors.tuna.tsinghua.edu.cn/debian")
+                    .replace("http://deb.debian.org/debian-security", "http://mirrors.tuna.tsinghua.edu.cn/debian-security")
+                    .replace("http://deb.debian.org/debian", "http://mirrors.tuna.tsinghua.edu.cn/debian")
                 if (replaced != text) sources.writeText(replaced)
             }
         } catch (_: Exception) {
         }
+    }
+
+    private val installLock = Any()
+
+    @Volatile var installRead: Long = 0L
+    @Volatile var installTotal: Long = 0L
+
+    /** 把内置 Debian 归档解压进 files/linux/debian13；并发调用只做一次。 */
+    fun prepareBundled(): Map<String, Any?> {
+        val target = File(context.filesDir, "linux/debian13")
+        if (File(target, "rootfs/etc/os-release").isFile) return mapOf("ok" to true, "code" to "already_installed")
+        synchronized(installLock) {
+            if (File(target, "rootfs/etc/os-release").isFile) return mapOf("ok" to true, "code" to "already_installed")
+            val staged = File(context.cacheDir, "debian13-bundled.tar.xz")
+            return try {
+                context.assets.open("linux/debian_13_rootfs.tar.xz").use { input ->
+                    staged.outputStream().use { output -> input.copyTo(output, 1 shl 16) }
+                }
+                val r = DebianInstaller(context).install(staged) { read, total ->
+                    installRead = read
+                    installTotal = total
+                }
+                if (r.ok) mapOf("ok" to true, "code" to "ok") else mapOf("ok" to false, "code" to r.code)
+            } catch (e: Exception) {
+                mapOf("ok" to false, "code" to e.javaClass.simpleName)
+            } finally {
+                staged.delete()
+            }
+        }
+    }
+
+    /** 只保留最近一个会话：换系统或重启前先停掉旧的。 */
+    fun startFresh(requestedMode: String, rootfs: String): Map<String, Any?> {
+        val old = sessions.keys.toList()
+        for (k in old) sessions.remove(k)
+        return start(requestedMode, rootfs)
     }
 
     fun stop(id: String): Map<String, Any?> {

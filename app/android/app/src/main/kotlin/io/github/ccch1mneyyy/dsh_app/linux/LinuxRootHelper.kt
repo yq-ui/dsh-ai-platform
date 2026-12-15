@@ -212,7 +212,7 @@ class LinuxRootHelper(private val context: Context) {
             "mount --bind /dev $devDir && " +
             "mount --bind /sys $sysDir && " +
             "exec chroot $root $inner"
-        val raw = runRawOnChannel("unshare -m /system/bin/sh -c ${quote(script)}", timeoutMs.coerceIn(1_000L, 640_000L))
+        val raw = runRawOnChannel("unshare -m /system/bin/sh -c ${quote(script)}", timeoutMs.coerceIn(1_000L, 2_400_000L))
         val ok = raw.error.isEmpty() && !raw.timedOut && raw.exitCode == 0
         return JSONObject()
             .put("ok", ok)
