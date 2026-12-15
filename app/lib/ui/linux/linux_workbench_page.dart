@@ -48,7 +48,7 @@ class _LinuxWorkbenchPageState extends ConsumerState<LinuxWorkbenchPage> {
 
   void _findArchive() {
     for (final path in _knownArchives) {
-      if (File(path).isFileSync()) {
+      if (File(path).existsSync()) {
         _archive.text = path;
         return;
       }
