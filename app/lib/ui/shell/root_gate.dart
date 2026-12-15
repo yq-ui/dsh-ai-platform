@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../custom_build.dart';
 import '../../l10n/l10n.dart';
 import '../../launch/launch_state.dart';
 import '../../launch/startup_trace.dart';
@@ -68,7 +69,7 @@ OnboardingStep? initialOnboardingStep({
   final freshWelcome =
       needsRuntime && !prefs.localDeclined && prefs.setupStep == null && runtimeStepAsks(status) && !prefs.welcomeSeen;
   if (freshWelcome) return OnboardingStep.welcome;
-  if (!prefs.officialChannelsSeen && status.phase != RuntimePhase.installing) {
+  if (!kCustomBuild && !prefs.officialChannelsSeen && status.phase != RuntimePhase.installing) {
     return OnboardingStep.officialChannels;
   }
   // Only a first install (nothing older to upgrade) that was not given up for
@@ -218,7 +219,9 @@ class _RootGateState extends ConsumerState<RootGate> {
     unawaited(_prefs.setSetupStep(SetupStep.slim));
     _startUnpack();
     _goTo(OnboardingStep.slim);
-    unawaited(showUsagePrivacyNotice(context, platform: ref.read(operatingSystemProvider)));
+    if (!kCustomBuild) {
+      unawaited(showUsagePrivacyNotice(context, platform: ref.read(operatingSystemProvider)));
+    }
   }
 
   /// Past 要精简一点吗: on with the setup beside the unpack, or home from a
@@ -453,7 +456,7 @@ class _RootGateState extends ConsumerState<RootGate> {
           onWelcomeDone: () {
             unawaited(ref.read(onboardingPrefsProvider.notifier).markWelcomeSeen());
             _chooseRuntime = runtimeStepAsks(ref.read(localRuntimeProvider).status);
-            final seen = ref.read(onboardingPrefsProvider).officialChannelsSeen;
+            final seen = kCustomBuild || ref.read(onboardingPrefsProvider).officialChannelsSeen;
             _goTo(seen ? OnboardingStep.runtime : OnboardingStep.officialChannels);
           },
           onOfficialChannelsDone: _afterOfficialChannels,

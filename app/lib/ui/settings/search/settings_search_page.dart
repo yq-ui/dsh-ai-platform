@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../custom_build.dart';
 import '../../../l10n/l10n.dart';
 import '../../../performance/performance_state.dart';
 import '../../../state/android_features.dart';
@@ -262,11 +263,27 @@ class _SettingsSearchPageState extends ConsumerState<SettingsSearchPage> {
 
 typedef _IndexKey = ({bool androidFeatures, String locale});
 
+/// Custom build: the removed 帮助与关于 group is not searchable either.
+bool _customHidden(SettingSpot s) =>
+    s.id == 'ask-ai' ||
+    s.id == 'community' ||
+    s.id == 'page:about' ||
+    s.id == 'page:diagnostics' ||
+    s.page == SettingsPageId.about ||
+    s.page == SettingsPageId.diagnostics ||
+    s.opens == SettingsPageId.about ||
+    s.opens == SettingsPageId.diagnostics;
+
 /// Catalog or language changes rebuild the index; query edits do not.
 /// Older plugin titles use AppLocale.current even when passed a locale.
 final _searchIndexProvider = Provider.autoDispose.family<SettingsSearchIndex, _IndexKey>(
   (ref, key) => SettingsSearchIndex(
-    spots: [...SettingsIndex.spots, ...ref.watch(_pluginSpotsProvider)],
+    spots: kCustomBuild
+        ? [
+            for (final s in [...SettingsIndex.spots, ...ref.watch(_pluginSpotsProvider)])
+              if (!_customHidden(s)) s,
+          ]
+        : [...SettingsIndex.spots, ...ref.watch(_pluginSpotsProvider)],
     features: ref.watch(featureSectionsProvider),
     zh: lookupL10n(AppLocale.zhCN),
     en: lookupL10n(AppLocale.en),

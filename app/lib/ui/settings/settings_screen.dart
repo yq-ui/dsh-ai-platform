@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../custom_build.dart';
 import '../../l10n/l10n.dart';
 import '../../runtime/local_footprint.dart';
 import '../../runtime/runtime_state.dart';
@@ -305,44 +306,45 @@ class SettingsScreen extends ConsumerWidget {
             ),
           ],
         ),
-        SettingsSection(
-          title: l10n.hubGroupHelp,
-          children: [
-            if (ref.watch(askAiAvailableProvider))
+        if (!kCustomBuild)
+          SettingsSection(
+            title: l10n.hubGroupHelp,
+            children: [
+              if (ref.watch(askAiAvailableProvider))
+                SettingsTile(
+                  key: const ValueKey('settings-ask-ai'),
+                  icon: AppIcons.askAi,
+                  tint: SettingsHues.help,
+                  spot: Spots.askAi,
+                  value: Text(l10n.askAiTooltip),
+                  onTap: () => unawaited(askAi(context, AskAiTopic.overview)),
+                ),
+              if (slim.shows(SlimFeature.community))
+                SettingsTile(
+                  icon: AppIcons.community,
+                  tint: SettingsHues.help,
+                  spot: Spots.community,
+                  onTap: () => _push(context, communityPage()),
+                ),
               SettingsTile(
-                key: const ValueKey('settings-ask-ai'),
-                icon: AppIcons.askAi,
+                icon: AppIcons.diagnostics,
                 tint: SettingsHues.help,
-                spot: Spots.askAi,
-                value: Text(l10n.askAiTooltip),
-                onTap: () => unawaited(askAi(context, AskAiTopic.overview)),
+                spot: SettingsIndex.entry(SettingsPageId.diagnostics),
+                onTap: () => _push(context, const DiagnosticsPage()),
               ),
-            if (slim.shows(SlimFeature.community))
               SettingsTile(
-                icon: AppIcons.community,
+                icon: AppIcons.info,
                 tint: SettingsHues.help,
-                spot: Spots.community,
-                onTap: () => _push(context, communityPage()),
+                spot: SettingsIndex.entry(SettingsPageId.about),
+                value: newVersion
+                    ? UpdateBadge(l10n.hubAboutNewVersion)
+                    : ref.watch(easterEggProvider.select((s) => s.isStargazer))
+                    ? StargazerHubPill(version: update.current.name)
+                    : Text(update.current.name, style: AppType.tabular(Theme.of(context).textTheme.bodyMedium!)),
+                onTap: () => _push(context, const AboutPage()),
               ),
-            SettingsTile(
-              icon: AppIcons.diagnostics,
-              tint: SettingsHues.help,
-              spot: SettingsIndex.entry(SettingsPageId.diagnostics),
-              onTap: () => _push(context, const DiagnosticsPage()),
-            ),
-            SettingsTile(
-              icon: AppIcons.info,
-              tint: SettingsHues.help,
-              spot: SettingsIndex.entry(SettingsPageId.about),
-              value: newVersion
-                  ? UpdateBadge(l10n.hubAboutNewVersion)
-                  : ref.watch(easterEggProvider.select((s) => s.isStargazer))
-                  ? StargazerHubPill(version: update.current.name)
-                  : Text(update.current.name, style: AppType.tabular(Theme.of(context).textTheme.bodyMedium!)),
-              onTap: () => _push(context, const AboutPage()),
-            ),
-          ],
-        ),
+            ],
+          ),
         Padding(
           padding: const EdgeInsets.only(top: 8),
           child: Center(child: BrandMark(size: 18, color: colors.textDisabled)),

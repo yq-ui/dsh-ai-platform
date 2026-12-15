@@ -214,7 +214,7 @@ jobs:
           GRADLE_OPTS: >-
             -Dorg.gradle.internal.repository.max.retries=8
             -Dorg.gradle.internal.repository.initial.backoff=500
-        run: flutter build apk --debug --flavor arm64 -t lib/main.dart
+        run: flutter build apk --debug --flavor arm64 -t lib/main.dart --dart-define=DSH_CUSTOM_BUILD=true
       - uses: actions/upload-artifact@v4
         with:
           name: dsh-go-side-debug-arm64
