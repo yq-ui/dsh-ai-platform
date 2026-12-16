@@ -196,8 +196,12 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
         if (!mounted) return;
         final bytes = r['bytes'];
         if (bytes is Uint8List) {
+          final recovered = _frameFails > 0;
           _frameFails = 0;
-          setState(() => _frame = bytes);
+          setState(() {
+            _frame = bytes;
+            if (recovered) _status = '桌面已启动';
+          });
         } else {
           _frameFails += 1;
           if (_frameFails == 8) {

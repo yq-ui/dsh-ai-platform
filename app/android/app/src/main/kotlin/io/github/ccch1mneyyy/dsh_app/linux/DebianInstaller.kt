@@ -70,10 +70,10 @@ class DebianInstaller(private val context: Context) {
                 val decoded = ParallelXZInputStream.open(
                     { FileSeekableInputStream(RandomAccessFile(archive, "r")) }, progress,
                 )
-                TarExtractor(root, onProgress = progress).extractDecoded(decoded)
+                TarExtractor(root, cleanTarget = true, onProgress = progress).extractDecoded(decoded)
             } else {
                 FileInputStream(archive).use { input ->
-                    TarExtractor(root, onProgress = progress).extract(input, archive.name)
+                    TarExtractor(root, cleanTarget = true, onProgress = progress).extract(input, archive.name)
                 }
             }
             return activate(staging, root)
@@ -119,10 +119,10 @@ class DebianInstaller(private val context: Context) {
                 val decoded = ParallelXZInputStream.open(
                     { AssetSeekableInputStream(context.assets.openFd(assetPath)) }, progress,
                 )
-                TarExtractor(root, onProgress = progress).extractDecoded(decoded)
+                TarExtractor(root, cleanTarget = true, onProgress = progress).extractDecoded(decoded)
             } else {
                 context.assets.open(assetPath).use { input ->
-                    TarExtractor(root, onProgress = progress).extract(input, assetPath)
+                    TarExtractor(root, cleanTarget = true, onProgress = progress).extract(input, assetPath)
                 }
             }
             return activate(staging, root)
