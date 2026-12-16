@@ -1,0 +1,128 @@
+# Builds the full Debian 13 arm64 rootfs with XFCE/Xvfb desktop preinstalled and
+# publishes it as a release asset. The APK workflow downloads this asset instead of
+# the bare debian13-rootfs, so the phone never needs apt/network to enter the desktop.
+name: Prepare desktop rootfs
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: prepare-desktop-rootfs
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    # Public repository: GitHub-hosted arm64 runner runs the Debian arm64 packages natively.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    env:
+      TAG: debian13-desktop-v1
+      ASSET: debian_13_rootfs.tar.xz
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch base Debian 13 rootfs
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 8 --retry-delay 5 -o base-rootfs.tar.xz \
+            https://github.com/yq-ui/dsh-ai-platform/releases/download/debian13-rootfs/debian_13_rootfs.tar.xz
+          echo "13e29f6099c3b805e84694507ede460c03886ffb364c03317272691cf84e6803  base-rootfs.tar.xz" | sha256sum -c -
+
+      - name: Extract base rootfs
+        run: |
+          set -euo pipefail
+          mkdir -p rootfs
+          sudo tar -xJf base-rootfs.tar.xz -C rootfs
+
+      - name: Configure guest apt and DNS
+        run: |
+          set -euo pipefail
+          # The base resolv.conf points at systemd-resolved, which is not installed.
+          sudo rm -f rootfs/etc/resolv.conf
+          sudo cp /etc/resolv.conf rootfs/etc/resolv.conf
+          sudo rm -rf rootfs/etc/apt/sources.list.d
+          sudo tee rootfs/etc/apt/sources.list >/dev/null <<'EOF'
+          deb http://deb.debian.org/debian trixie main
+          deb http://deb.debian.org/debian trixie-updates main
+          deb http://security.debian.org/debian-security trixie-security main
+          EOF
+          sudo tee rootfs/etc/apt/apt.conf.d/99dsh-prepare >/dev/null <<'EOF'
+          APT::Sandbox::User "root";
+          APT::Install-Recommends "false";
+          Acquire::ForceIPv4 "true";
+          Acquire::Retries "5";
+          Acquire::http::Timeout "60";
+          EOF
+          printf '#!/bin/sh\nexit 101\n' | sudo tee rootfs/usr/sbin/policy-rc.d >/dev/null
+          sudo chmod 755 rootfs/usr/sbin/policy-rc.d
+
+      - name: Install XFCE/Xvfb desktop packages
+        run: |
+          set -euo pipefail
+          sudo mount -t proc proc rootfs/proc
+          sudo mount --bind /dev rootfs/dev
+          sudo mount --bind /sys rootfs/sys
+          trap 'sudo umount rootfs/proc rootfs/dev rootfs/sys >/dev/null 2>&1 || true' EXIT
+          sudo chroot rootfs /usr/bin/env -i HOME=/root PATH=/usr/sbin:/usr/bin:/sbin:/bin DEBIAN_FRONTEND=noninteractive /bin/bash -c '
+            set -e
+            dpkg --configure -a || true
+            apt-get update
+            apt-get install -y --no-install-recommends \
+              xfce4 xfce4-terminal dbus-x11 xauth procps x11-utils x11-xserver-utils \
+              xvfb xdotool imagemagick fontconfig fonts-noto-cjk
+            apt-get clean
+            rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
+          '
+
+      - name: Verify desktop inside the rootfs
+        run: |
+          set -euo pipefail
+          for f in etc/os-release var/lib/dpkg/status bin/bash usr/bin/apt-get usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1; do
+            sudo test -f "rootfs/$f" || { echo "missing rootfs/$f" >&2; exit 1; }
+          done
+          sudo chroot rootfs /usr/bin/env -i HOME=/root PATH=/usr/sbin:/usr/bin:/sbin:/bin /bin/bash -c '
+            set -e
+            for c in Xvfb startxfce4 xfce4-session xfwm4 xfce4-panel dbus-launch xdotool pgrep pkill; do
+              command -v "$c"
+            done
+            command -v magick || command -v import
+            [ -x /usr/bin/xfce4-session ]
+            grep -q "^ID=debian" /etc/os-release
+          '
+          if [ ! -s rootfs/etc/machine-id ]; then
+            sudo chroot rootfs /usr/bin/dbus-uuidgen --ensure=/etc/machine-id
+          fi
+          sudo du -sh rootfs
+          sudo du -sh rootfs/usr/share/fonts 2>/dev/null || true
+
+      - name: Repack rootfs
+        run: |
+          set -euo pipefail
+          sudo tar -C rootfs --numeric-owner --owner=0 --group=0 --sort=name -cf - . | xz -T4 -6 -c > "$ASSET"
+          ls -l "$ASSET"
+          SHA256=$(sha256sum "$ASSET" | cut -d' ' -f1)
+          BYTES=$(stat -c%s "$ASSET")
+          echo "SHA256=$SHA256" >> "$GITHUB_ENV"
+          echo "BYTES=$BYTES" >> "$GITHUB_ENV"
+          echo "Desktop rootfs SHA256=$SHA256 bytes=$BYTES"
+
+      - name: Publish desktop rootfs release asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --title "Debian 13 arm64 desktop rootfs" \
+              --notes "Debian 13 trixie arm64 with XFCE/Xvfb/xdotool/ImageMagick/procps/Chinese fonts preinstalled for DSH AI Platform."
+          gh release upload "$TAG" "$ASSET" --repo "$GITHUB_REPOSITORY" --clobber
+          {
+            echo "### Desktop rootfs ready"
+            echo ""
+            echo "- SHA-256: \`$SHA256\`"
+            echo "- Bytes: $BYTES"
+            echo "- URL: https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$ASSET"
+          } >> "$GITHUB_STEP_SUMMARY"
