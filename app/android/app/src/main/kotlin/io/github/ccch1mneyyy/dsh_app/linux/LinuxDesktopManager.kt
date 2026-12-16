@@ -54,7 +54,7 @@ class LinuxDesktopManager(private val sessions: LinuxSessionManager) {
           sleep 0.25
         done
         if [ ! -S /tmp/.X11-unix/X0 ]; then
-          echo fail > /tmp/dsh-desktop-ready
+          echo fail > /tmp/dsh-desktop-ready.tmp && mv -f /tmp/dsh-desktop-ready.tmp /tmp/dsh-desktop-ready
           exit 1
         fi
         nohup dbus-launch --exit-with-session startxfce4 >/tmp/xfce.log 2>&1 &
@@ -63,9 +63,9 @@ class LinuxDesktopManager(private val sessions: LinuxSessionManager) {
     /** 客体内等待 XFCE 出现并写就绪标记；单次 proot 启动，宿主直接读文件。 */
     private val readyWatcher = """
         if timeout 60 sh -c 'until pgrep -f "[x]fce4-session|[x]fwm4" >/dev/null 2>&1; do sleep 0.25; done'; then
-          echo ok > /tmp/dsh-desktop-ready
+          echo ok > /tmp/dsh-desktop-ready.tmp && mv -f /tmp/dsh-desktop-ready.tmp /tmp/dsh-desktop-ready
         else
-          echo fail > /tmp/dsh-desktop-ready
+          echo fail > /tmp/dsh-desktop-ready.tmp && mv -f /tmp/dsh-desktop-ready.tmp /tmp/dsh-desktop-ready
         fi
     """.trimIndent()
 
@@ -183,8 +183,12 @@ class LinuxDesktopManager(private val sessions: LinuxSessionManager) {
         var waited = 0
         while (waited < 70_000) {
             if (marker.isFile) {
-                outcome = marker.readText().trim()
-                break
+                // 只认完整写入的 ok/fail；写到一半或旧文件不算。
+                val text = runCatching { marker.readText().trim() }.getOrDefault("")
+                if (text == "ok" || text == "fail") {
+                    outcome = text
+                    break
+                }
             }
             if (mode == "proot" && waited >= 1500 && !sessions.isDetachedAlive(session)) break
             Thread.sleep(250)
