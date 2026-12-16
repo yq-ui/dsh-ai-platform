@@ -1,0 +1,95 @@
+# Starts the bundled desktop rootfs under PRoot on an arm64 runner, verifies the
+# readiness marker / XFCE processes and captures a real frame. Manual only.
+name: Smoke desktop rootfs
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - name: Download and extract desktop rootfs
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 5 -o rootfs.tar.xz \
+            https://github.com/yq-ui/dsh-ai-platform/releases/download/debian13-desktop-v1/debian_13_rootfs.tar.xz
+          mkdir rootfs
+          sudo tar -xJf rootfs.tar.xz -C rootfs
+
+      - name: Install proot
+        run: |
+          sudo apt-get update
+          sudo apt-get -y install proot
+
+      - name: Start XFCE under proot
+        run: |
+          set -euo pipefail
+          ROOT="$PWD/rootfs"
+          cat > /tmp/start.sh <<'EOF'
+          export DISPLAY=:0
+          export XDG_RUNTIME_DIR=/run/user/0
+          mkdir -p /run/user/0 /tmp/.X11-unix
+          chmod 700 /run/user/0 2>/dev/null || true
+          rm -f /tmp/dsh-desktop-ready /tmp/xfce.log /tmp/xvfb.log
+          pkill -f '[s]tartxfce4' 2>/dev/null || true
+          pkill -f '[x]fce4-session' 2>/dev/null || true
+          pkill -f '[x]fwm4' 2>/dev/null || true
+          pkill -f '[x]fce4-panel' 2>/dev/null || true
+          pkill -f '[X]vfb :0' 2>/dev/null || true
+          sleep 1
+          command -v dbus-uuidgen >/dev/null 2>&1 && dbus-uuidgen --ensure=/etc/machine-id 2>/dev/null || true
+          nohup Xvfb :0 -screen 0 1280x720x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &
+          for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40; do
+            [ -S /tmp/.X11-unix/X0 ] && break
+            sleep 0.25
+          done
+          if [ ! -S /tmp/.X11-unix/X0 ]; then echo fail > /tmp/dsh-desktop-ready; exit 1; fi
+          nohup dbus-launch --exit-with-session startxfce4 >/tmp/xfce.log 2>&1 &
+          if timeout 60 sh -c 'until pgrep -f "[x]fce4-session|[x]fwm4" >/dev/null 2>&1; do sleep 0.25; done'; then
+            echo ok > /tmp/dsh-desktop-ready
+          else
+            echo fail > /tmp/dsh-desktop-ready
+          fi
+          wait
+          EOF
+          sudo env -i HOME=/root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            proot -0 -r "$ROOT" -b /proc -b /dev -b /sys -w /root /bin/bash /tmp/start.sh > /tmp/smoke-start.out 2>&1 &
+          for i in $(seq 1 100); do
+            if sudo test -f "$ROOT/tmp/dsh-desktop-ready"; then break; fi
+            sleep 1
+          done
+          echo "marker: $(sudo cat "$ROOT/tmp/dsh-desktop-ready" 2>/dev/null || echo missing)"
+          echo '--- xfce.log ---'; sudo tail -30 "$ROOT/tmp/xfce.log" 2>/dev/null || true
+          echo '--- xvfb.log ---'; sudo tail -10 "$ROOT/tmp/xvfb.log" 2>/dev/null || true
+          echo '--- proot output ---'; sudo tail -20 /tmp/smoke-start.out 2>/dev/null || true
+          sudo pgrep -a Xvfb || true
+          test "$(sudo cat "$ROOT/tmp/dsh-desktop-ready" 2>/dev/null || echo missing)" = "ok"
+
+      - name: Capture a frame from the running X server
+        run: |
+          set -euo pipefail
+          ROOT="$PWD/rootfs"
+          sudo proot -0 -r "$ROOT" -b /proc -b /dev -b /sys -w /root \
+            /usr/bin/env -i HOME=/root PATH=/usr/sbin:/usr/bin:/sbin:/bin DISPLAY=:0 /bin/bash -c '
+              set -e
+              if command -v magick >/dev/null 2>&1; then
+                magick import -window root -quality 70 /tmp/smoke.jpg
+              else
+                import -window root -quality 70 /tmp/smoke.jpg
+              fi
+              ls -l /tmp/smoke.jpg
+            '
+          sudo cp "$ROOT/tmp/smoke.jpg" smoke.jpg
+          ls -l smoke.jpg
+          file smoke.jpg
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-smoke
+          path: smoke.jpg
+          if-no-files-found: error
