@@ -20,6 +20,8 @@ class LinuxPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel
     private lateinit var desktop: LinuxDesktopManager
     private lateinit var snapshots: LinuxSnapshotManager
     private val worker = Executors.newSingleThreadExecutor()
+    // 能力探测可能要等 root 授权对话框；放独立线程，别让它把会话/桌面调用堵在单线程队列后面。
+    private val probeWorker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private var sink: EventChannel.EventSink? = null
 
@@ -38,6 +40,7 @@ class LinuxPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel
         events.setStreamHandler(null)
         manager.close()
         worker.shutdownNow()
+        probeWorker.shutdownNow()
     }
 
     override fun onListen(arguments: Any?, events: EventChannel.EventSink?) { sink = events }
@@ -58,7 +61,8 @@ class LinuxPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel
             result.success(mapOf("ok" to true, "read" to manager.installRead, "total" to manager.installTotal))
             return
         }
-        worker.execute {
+        val executor = if (call.method == "capabilities" || call.method == "refreshRoot") probeWorker else worker
+        executor.execute {
             val reply: Map<String, Any?> = try {
                 when (call.method) {
                     "capabilities" -> manager.capabilities(call.argument<String>("rootfs"))
@@ -95,7 +99,9 @@ class LinuxPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel
                             if (r["ok"] != true) {
                                 mapOf("ok" to false, "code" to (r["code"] ?: "install_failed"), "full" to true, "os" to "", "mode" to "", "session" to "")
                             } else {
-                                val started = manager.startFresh("auto", installer.rootfsDir.absolutePath)
+                                // 一键进入固定用 proot：不弹 su 授权、不因 root 探测卡住启动；
+                                // root/chroot 仍可通过显式 sessionStart("chroot") 使用。
+                                val started = manager.startFresh("proot", installer.rootfsDir.absolutePath)
                                 mapOf(
                                     "ok" to started["ok"], "code" to (started["code"] ?: "ok"),
                                     "session" to (started["session"] ?: ""), "mode" to (started["mode"] ?: ""),
@@ -104,7 +110,7 @@ class LinuxPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel
                                 )
                             }
                         } else {
-                            val started = manager.startFresh("auto", installer.rootfsDir.absolutePath)
+                            val started = manager.startFresh("proot", installer.rootfsDir.absolutePath)
                             mapOf(
                                 "ok" to started["ok"], "code" to (started["code"] ?: "session_start_failed"),
                                 "session" to (started["session"] ?: ""), "mode" to (started["mode"] ?: ""),

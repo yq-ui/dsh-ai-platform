@@ -9,8 +9,8 @@ import java.util.UUID
 
 /** Debian 13 ARM64 RootFS 的固定清单。与 runtime/rootfs/debian13.json 保持一致。 */
 object Debian13Manifest {
-    const val SHA256 = "13e29f6099c3b805e84694507ede460c03886ffb364c03317272691cf84e6803"
-    const val BYTES = 85_009_380L
+    const val SHA256 = "d292be85fbc8c85bbfd96b0344def9ae1f17d2abfc40574a83ba4f850616ee3a"
+    const val BYTES = 242424776L
     const val VERSION = "13"
     const val CODENAME = "trixie"
     val REQUIRED = listOf(
@@ -31,7 +31,13 @@ class DebianInstaller(private val context: Context) {
     val targetDir get() = File(linuxRoot, "debian13")
     val rootfsDir get() = File(targetDir, "rootfs")
 
-    fun installed(): Boolean = File(rootfsDir, "etc/os-release").isFile
+    /** 完整版必须带内置桌面组件；只有基础系统的旧安装会被视为未安装并自动升级。 */
+    fun installed(): Boolean =
+        File(rootfsDir, "etc/os-release").isFile &&
+            File(rootfsDir, "usr/bin/xfce4-session").isFile &&
+            File(rootfsDir, "usr/bin/Xvfb").isFile &&
+            File(rootfsDir, "usr/bin/xdotool").isFile &&
+            File(rootfsDir, "usr/bin/pgrep").isFile
 
     fun status(): Map<String, Any?> = mapOf(
         "installed" to installed(),
@@ -59,8 +65,19 @@ class DebianInstaller(private val context: Context) {
             if (missing.isNotEmpty()) return InstallResult(false, "missing:${missing.joinToString(",")}")
             if (!isDebian13(root)) return InstallResult(false, "not_debian_13")
             if (!isAarch64Loader(File(root, Debian13Manifest.LOADER))) return InstallResult(false, "loader_not_aarch64")
-            if (targetDir.exists()) return InstallResult(false, "already_installed")
-            if (!staging.renameTo(targetDir)) return InstallResult(false, "activate_failed")
+            // 旧版本 rootfs（例如未预装桌面的 85MB 基础版）在这里作为升级对象：
+            // 先改名为备份，新 rootfs 激活成功再删除，失败则换回旧目录。
+            var backup: File? = null
+            if (targetDir.exists()) {
+                val old = File(linuxRoot, "debian13.old.${UUID.randomUUID().toString().take(8)}")
+                if (!targetDir.renameTo(old)) return InstallResult(false, "activate_failed")
+                backup = old
+            }
+            if (!staging.renameTo(targetDir)) {
+                if (backup != null && !targetDir.exists()) backup.renameTo(targetDir)
+                return InstallResult(false, "activate_failed")
+            }
+            backup?.deleteRecursively()
             return InstallResult(true, "ok", rootfsDir.absolutePath)
         } catch (e: Exception) {
             return InstallResult(false, e.javaClass.simpleName)

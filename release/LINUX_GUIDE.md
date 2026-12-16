@@ -2,7 +2,7 @@
 
 APK 里已经内置两套系统：
 
-- **完整版**：Debian 13（trixie，arm64），归档 `assets/linux/debian_13_rootfs.tar.xz`（85,009,380 字节，SHA-256 `13e29f6099c3b805e84694507ede460c03886ffb364c03317272691cf84e6803`）。
+- **完整版**：Debian 13（trixie，arm64），归档 `assets/linux/debian_13_rootfs.tar.xz`（242424776 字节，SHA-256 `d292be85fbc8c85bbfd96b0344def9ae1f17d2abfc40574a83ba4f850616ee3a`），**已预装 XFCE/xfwm4/xfce4-session、Xvfb、xdotool、ImageMagick、procps 与中文字体**，进入桌面不需要联网 apt。
 - **原生版**：App 自带的 Ubuntu 24.04（DSH 引擎自己用的环境，不含桌面）。
 
 不需要填路径、不需要点安装、不需要给存储权限。

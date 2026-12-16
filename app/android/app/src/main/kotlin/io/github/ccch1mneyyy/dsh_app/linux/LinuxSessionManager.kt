@@ -166,16 +166,16 @@ class LinuxSessionManager(private val context: Context) {
 
     /** 把内置 Debian 归档解压进 files/linux/debian13；并发调用只做一次。 */
     fun prepareBundled(): Map<String, Any?> {
-        val target = File(context.filesDir, "linux/debian13")
-        if (File(target, "rootfs/etc/os-release").isFile) return mapOf("ok" to true, "code" to "already_installed")
+        val installer = DebianInstaller(context)
+        if (installer.installed()) return mapOf("ok" to true, "code" to "already_installed")
         synchronized(installLock) {
-            if (File(target, "rootfs/etc/os-release").isFile) return mapOf("ok" to true, "code" to "already_installed")
+            if (installer.installed()) return mapOf("ok" to true, "code" to "already_installed")
             val staged = File(context.cacheDir, "debian13-bundled.tar.xz")
             return try {
                 context.assets.open("linux/debian_13_rootfs.tar.xz").use { input ->
                     staged.outputStream().use { output -> input.copyTo(output, 1 shl 16) }
                 }
-                val r = DebianInstaller(context).install(staged) { read, total ->
+                val r = installer.install(staged) { read, total ->
                     installRead = read
                     installTotal = total
                 }
@@ -318,6 +318,9 @@ class LinuxSessionManager(private val context: Context) {
     fun stopDetached(id: String) {
         keepers.remove(id)?.let { runCatching { it.destroyForcibly() } }
     }
+
+    /** 常驻 PRoot 进程是否还活着；桌面启动用它尽早发现 keeper 异常退出。 */
+    fun isDetachedAlive(id: String): Boolean = keepers[id]?.isAlive == true
 
     fun close() {
         keepers.values.forEach { runCatching { it.destroyForcibly() } }

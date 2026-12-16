@@ -30,12 +30,22 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(ref.read(linuxProvider.notifier).restoreSession());
+      if (mounted) unawaited(_autoEnter());
     });
   }
 
-  /// 一键进入桌面：没有完整版会话就先解压+起会话，缺 XFCE/Xvfb 就自动 apt 安装，最后启动 XFCE。
+  /// 进入页面即自动准备好完整版会话与 XFCE，不用再点“一键进入桌面”；
+  /// 桌面组件已随完整版 rootfs 内置，正常路径不需要联网安装。
+  Future<void> _autoEnter() async {
+    await ref.read(linuxProvider.notifier).loadInfo();
+    if (!mounted) return;
+    await _start();
+  }
+
+  /// 一键进入桌面：没有完整版会话就先解压+起会话，缺 XFCE/Xvfb 时用内置组件兜底
+  /// （旧 rootfs 才需要 apt 安装），最后启动 XFCE。
   Future<void> _start() async {
+    if (_busy) return;
     setState(() {
       _busy = true;
       _status = '正在准备完整版 Debian 13…';
@@ -92,13 +102,29 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
       } else {
         final missing = '${r['missing'] ?? ''}'.trim();
         final extra = missing.isEmpty ? '' : '（缺少：$missing）';
-        setState(() => _status = '启动失败：${r['code']}$extra');
+        final log = _briefLog('${r['log'] ?? ''}');
+        setState(
+          () => _status =
+              '启动失败：${r['code']}$extra${log.isEmpty ? '' : ' · $log'}',
+        );
       }
     } catch (e) {
       if (mounted) setState(() => _status = '启动失败：$e');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// XFCE/Xvfb 日志只保留最后两行，直接显示启动失败原因。
+  String _briefLog(String text) {
+    final lines = text
+        .split('\n')
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty)
+        .toList();
+    if (lines.isEmpty) return '';
+    final tail = lines.sublist(lines.length > 2 ? lines.length - 2 : 0).join(' / ');
+    return tail.length > 180 ? '${tail.substring(tail.length - 180)}…' : tail;
   }
 
   /// 只取 apt 输出最后几行，太长会把界面顶没。
@@ -246,7 +272,9 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
                 if (frame == null) {
                   return Center(
                     child: Text(
-                      session == null ? '还没有画面' : '还没有画面。点「一键进入桌面」，首次会自动安装桌面组件（xfce4、xvfb、xdotool、imagemagick 等）。',
+                      session == null
+                          ? '正在自动准备完整版 Linux 与桌面…'
+                          : '正在启动桌面，稍候画出第一帧…（XFCE、Xvfb、xdotool、ImageMagick 已内置）',
                       textAlign: TextAlign.center,
                     ),
                   );

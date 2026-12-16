@@ -26,6 +26,8 @@ class LinuxRootHelper(private val context: Context) {
 
     private var channel: Channel? = null
     private var attempts: List<String> = emptyList()
+    private var lastFailureAt = 0L
+    private var lastFailure: String? = null
 
     /** 按常见 root 方案的安装位置找 su，去重；一个都不存在时退回 PATH 里的 su。 */
     private fun suCandidates(): List<String> {
@@ -67,9 +69,12 @@ class LinuxRootHelper(private val context: Context) {
     }
 
     /** 清掉已选通道，下一次探测会重新把所有 su 通道走一遍。 */
+    @Synchronized
     fun reset() {
         channel = null
         attempts = emptyList()
+        lastFailureAt = 0L
+        lastFailure = null
     }
 
     private fun runWith(binary: String, style: Int, command: String, timeoutMs: Long): Raw {
@@ -135,13 +140,25 @@ class LinuxRootHelper(private val context: Context) {
     }
 
     /** 只读探测 root、SELinux 与 namespace；返回 uid=0 时才认为 root 可用。 */
+    @Synchronized
     fun probe(): JSONObject {
-        if (!locate()) {
-            return JSONObject()
-                .put("ok", false)
-                .put("error", "no_su_channel")
-                .put("attempts", attempts.joinToString("\n"))
+        // 失败的探测记住 60 秒：每次进页面都重试 su 会连续弹授权框、拖住界面。
+        if (channel == null) {
+            val cached = lastFailure
+            if (cached != null && System.currentTimeMillis() - lastFailureAt < 60_000L) {
+                return JSONObject(cached)
+            }
         }
+        fun failure(error: String): JSONObject {
+            val obj = JSONObject()
+                .put("ok", false)
+                .put("error", error)
+                .put("attempts", attempts.joinToString("\n"))
+            lastFailureAt = System.currentTimeMillis()
+            lastFailure = obj.toString()
+            return obj
+        }
+        if (!locate()) return failure("no_su_channel")
         val script = listOf(
             "echo DSH_ID=\$(id -u 2>/dev/null)",
             "echo DSH_SEL=\$(cat /sys/fs/selinux/enforce 2>/dev/null)",
@@ -153,10 +170,7 @@ class LinuxRootHelper(private val context: Context) {
         ).joinToString("\n")
         val raw = runRawOnChannel(script, 20_000)
         if (raw.timedOut || raw.error.isNotEmpty()) {
-            return JSONObject()
-                .put("ok", false)
-                .put("error", if (raw.timedOut) "probe_timeout" else raw.error)
-                .put("attempts", attempts.joinToString("\n"))
+            return failure(if (raw.timedOut) "probe_timeout" else raw.error)
         }
         val values = mutableMapOf<String, String>()
         for (line in raw.stdout.lineSequence().map { it.trim() }) {
@@ -165,12 +179,7 @@ class LinuxRootHelper(private val context: Context) {
             if (i > 0) values[line.substring(0, i)] = line.substring(i + 1).trim()
         }
         val uid = values["DSH_ID"]?.toIntOrNull()
-        if (uid == null) {
-            return JSONObject()
-                .put("ok", false)
-                .put("error", "probe_no_uid")
-                .put("attempts", attempts.joinToString("\n"))
-        }
+        if (uid == null) return failure("probe_no_uid")
         val ch = channel
         return JSONObject()
             .put("ok", true)
@@ -192,6 +201,7 @@ class LinuxRootHelper(private val context: Context) {
      * 在已选的 su 通道里启动客体会话：新 mount namespace 里挂 /proc、/dev、/sys，
      * 再 chroot 进 rootfs 执行 argv。调用方只传信任的 argv（/bin/sh -c 命令串）。
      */
+    @Synchronized
     fun runCommand(rootfs: String, argv: List<String>, timeoutMs: Long): JSONObject {
         if (!locate()) {
             return JSONObject()
@@ -232,6 +242,7 @@ class LinuxRootHelper(private val context: Context) {
         return File(path).isDirectory
     }
 
+    @Synchronized
     fun close() {
         reset()
     }

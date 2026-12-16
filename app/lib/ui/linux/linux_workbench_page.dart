@@ -33,8 +33,22 @@ class _LinuxWorkbenchPageState extends ConsumerState<LinuxWorkbenchPage> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(ref.read(linuxProvider.notifier).initPage());
+      if (mounted) unawaited(_autoPrepare());
     });
+  }
+
+  /// 进入页面即自动准备完整版：已有完整版会话直接复用，否则自动解压/起会话，
+  /// 不再要求用户点按钮；root 能力探测放到后台，不挡住启动。失败原因留在 error 里。
+  Future<void> _autoPrepare() async {
+    final controller = ref.read(linuxProvider.notifier);
+    await controller.loadInfo();
+    if (!mounted) return;
+    final v = ref.read(linuxProvider);
+    if (v.session == null) {
+      await _startFull();
+      if (!mounted) return;
+    }
+    unawaited(controller.loadCapabilities());
   }
 
   @override
@@ -48,12 +62,15 @@ class _LinuxWorkbenchPageState extends ConsumerState<LinuxWorkbenchPage> {
   /// 解压/启动期间轮询进度，按钮变灰，避免重复点。
   Future<T> _withProgress<T>(Future<T> Function() action) async {
     _poll?.cancel();
+    // 停止后仍在飞行的 installProgress 回调不能把 _ratio 再写回来，
+    // 否则操作结束后进度条会永远停在屏幕上（看起来一直“正在解压”）。
+    var active = true;
     _poll = Timer.periodic(const Duration(milliseconds: 600), (_) async {
       try {
         final r = await ref.read(linuxBridgeProvider).installProgress();
         final read = r['read'];
         final total = r['total'];
-        if (mounted && read is num && total is num && total > 0) {
+        if (active && mounted && read is num && total is num && total > 0) {
           setState(() => _ratio = read / total);
         }
       } catch (_) {
@@ -63,6 +80,7 @@ class _LinuxWorkbenchPageState extends ConsumerState<LinuxWorkbenchPage> {
     try {
       return await action();
     } finally {
+      active = false;
       _poll?.cancel();
       _poll = null;
       if (mounted) setState(() => _ratio = null);
@@ -119,7 +137,7 @@ class _LinuxWorkbenchPageState extends ConsumerState<LinuxWorkbenchPage> {
             tooltip: '刷新',
             onPressed: view.busy
                 ? null
-                : () => unawaited(controller.initPage()),
+                : () => unawaited(_autoPrepare()),
             icon: const Icon(AppIcons.refresh),
           ),
         ],

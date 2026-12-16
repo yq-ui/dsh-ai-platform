@@ -66,10 +66,39 @@ const Object _unset = Object();
 class LinuxController extends Notifier<LinuxView> {
   LinuxBridge get _bridge => ref.read(linuxBridgeProvider);
 
+  /// 同一时刻只跑一个一键启动：多个页面同时进入时共同等待同一个 Future，
+  /// 不再出现第二次调用因 busy 直接返回 false、界面误报“没有就绪”的情况。
+  Future<void>? _startingFull;
+  Future<void>? _startingNative;
+
   @override
   LinuxView build() => const LinuxView();
 
-  /// 打开页面时刷新：rootfs 状态、root/设备能力、当前会话实际系统。
+  /// 快速读取 rootfs 状态与会话（不探测 root，不阻塞界面）。
+  Future<void> loadInfo() async {
+    try {
+      final rootfs = await _bridge.rootfsStatus();
+      state = state.copyWith(rootfs: rootfs);
+    } catch (_) {
+      // rootfs 状态只用于展示；读不到时后续会话信息仍可用。
+    }
+    await restoreSession();
+  }
+
+  /// 后台刷新 root/设备能力；只用于诊断展示，不把界面置为 busy。
+  Future<void> loadCapabilities() async {
+    try {
+      final rootfs = state.rootfs;
+      final capabilities = await _bridge.capabilities(
+        rootfs: rootfs != null && rootfs.installed ? rootfs.rootfs : null,
+      );
+      state = state.copyWith(capabilities: capabilities);
+    } catch (_) {
+      // 能力探测只用于诊断展示，失败不影响启动流程。
+    }
+  }
+
+  /// 手动刷新：rootfs 状态、root/设备能力、当前会话实际系统。
   Future<void> initPage() async {
     await refresh();
     await restoreSession();
@@ -78,15 +107,9 @@ class LinuxController extends Notifier<LinuxView> {
   Future<void> refresh() async {
     state = state.copyWith(busy: true, error: null);
     try {
-      final rootfs = await _bridge.rootfsStatus();
-      final capabilities = await _bridge.capabilities(
-        rootfs: rootfs.installed ? rootfs.rootfs : null,
-      );
-      state = state.copyWith(
-        busy: false,
-        rootfs: rootfs,
-        capabilities: capabilities,
-      );
+      await loadInfo();
+      await loadCapabilities();
+      state = state.copyWith(busy: false);
     } catch (e) {
       state = state.copyWith(busy: false, error: e.toString());
     }
@@ -140,9 +163,18 @@ class LinuxController extends Notifier<LinuxView> {
     }
   }
 
-  /// 一键完整版：没装就解压内置 Debian 13（不用填路径/点安装），再起会话并回报真实 OS 名。
-  Future<void> startFull() async {
-    if (state.busy) return;
+  /// 一键完整版：没装就解压内置 Debian 13（内置 XFCE 桌面组件），再起会话并回报真实 OS 名。
+  /// 已有完整版会话时直接复用；并发调用共享同一个 Future。
+  Future<void> startFull() {
+    if (state.session != null && state.activeFull) return Future.value();
+    final pending = _startingFull;
+    if (pending != null) return pending;
+    final future = _doStartFull();
+    _startingFull = future;
+    return future;
+  }
+
+  Future<void> _doStartFull() async {
     state = state.copyWith(busy: true, installing: true, error: null);
     try {
       final r = await _bridge.readyFull();
@@ -161,11 +193,7 @@ class LinuxController extends Notifier<LinuxView> {
       state = state.copyWith(
         busy: false,
         installing: false,
-        session: LinuxSession(
-          id: r.sessionId,
-          mode: r.mode,
-          rootfs: r.rootfs,
-        ),
+        session: LinuxSession(id: r.sessionId, mode: r.mode, rootfs: r.rootfs),
         activeOs: r.os,
         activeFull: r.full,
         activeMode: r.mode,
@@ -174,14 +202,28 @@ class LinuxController extends Notifier<LinuxView> {
       state = state.copyWith(
         busy: false,
         installing: false,
+        session: null,
+        activeOs: '',
+        activeFull: false,
+        activeMode: '',
         error: _describe('完整版', e.toString()),
       );
+    } finally {
+      _startingFull = null;
     }
   }
 
   /// 一键原生版：App 自带的 Ubuntu 24.04，不装任何东西，起会话即用。
-  Future<void> startNative() async {
-    if (state.busy) return;
+  Future<void> startNative() {
+    if (state.session != null && !state.activeFull) return Future.value();
+    final pending = _startingNative;
+    if (pending != null) return pending;
+    final future = _doStartNative();
+    _startingNative = future;
+    return future;
+  }
+
+  Future<void> _doStartNative() async {
     state = state.copyWith(busy: true, installing: false, error: null);
     try {
       final r = await _bridge.readyNative();
@@ -198,11 +240,7 @@ class LinuxController extends Notifier<LinuxView> {
       }
       state = state.copyWith(
         busy: false,
-        session: LinuxSession(
-          id: r.sessionId,
-          mode: r.mode,
-          rootfs: r.rootfs,
-        ),
+        session: LinuxSession(id: r.sessionId, mode: r.mode, rootfs: r.rootfs),
         activeOs: r.os,
         activeFull: r.full,
         activeMode: r.mode,
@@ -210,8 +248,14 @@ class LinuxController extends Notifier<LinuxView> {
     } catch (e) {
       state = state.copyWith(
         busy: false,
+        session: null,
+        activeOs: '',
+        activeFull: false,
+        activeMode: '',
         error: _describe('原生版', e.toString()),
       );
+    } finally {
+      _startingNative = null;
     }
   }
 
