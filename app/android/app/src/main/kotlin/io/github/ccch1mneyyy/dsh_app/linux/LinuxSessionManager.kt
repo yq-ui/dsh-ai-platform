@@ -126,15 +126,35 @@ class LinuxSessionManager(private val context: Context) {
             }
         } catch (_: Exception) {
         }
+        // Debian 12/13 可能把源写在 sources.list 或 DEB822 的 sources.list.d/*.sources 里，
+        // 两种都替换成清华镜像；https 也改成 http，最小 rootfs 里未必有 CA 证书。
         try {
-            val sources = File(etc, "apt/sources.list")
-            if (sources.isFile) {
-                val text = sources.readText()
-                val replaced = text
-                    .replace("http://deb.debian.org/debian-security", "http://mirrors.tuna.tsinghua.edu.cn/debian-security")
-                    .replace("http://deb.debian.org/debian", "http://mirrors.tuna.tsinghua.edu.cn/debian")
-                if (replaced != text) sources.writeText(replaced)
+            val files = mutableListOf(File(etc, "apt/sources.list"))
+            File(etc, "apt/sources.list.d").listFiles()?.forEach { f ->
+                if (f.isFile && (f.name.endsWith(".list") || f.name.endsWith(".sources"))) files.add(f)
             }
+            for (f in files) {
+                if (!f.isFile) continue
+                var text = f.readText()
+                for (host in listOf("deb.debian.org", "security.debian.org", "ftp.debian.org")) {
+                    text = text.replace("http://$host/", "http://mirrors.tuna.tsinghua.edu.cn/")
+                        .replace("https://$host/", "http://mirrors.tuna.tsinghua.edu.cn/")
+                }
+                f.writeText(text)
+            }
+        } catch (_: Exception) {
+        }
+        try {
+            val conf = File(etc, "apt/apt.conf.d/99dsh-app-guest")
+            conf.parentFile?.mkdirs()
+            conf.writeText(
+                "// proot 里 _apt 降权会触发 setgroups/permission 噪声；直连 root 并强制 IPv4。\n" +
+                    "APT::Sandbox::User \"root\";\n" +
+                    "Acquire::ForceIPv4 \"true\";\n" +
+                    "Acquire::Retries \"3\";\n" +
+                    "Acquire::http::Timeout \"30\";\n" +
+                    "Acquire::https::Timeout \"30\";\n",
+            )
         } catch (_: Exception) {
         }
     }
@@ -206,12 +226,16 @@ class LinuxSessionManager(private val context: Context) {
         } else prootExec(session.rootfs, command, timeout)
     }
 
-    private fun prootExec(rootfs: String, command: String, timeout: Long): Map<String, Any?> {
+    private val keepers = ConcurrentHashMap<String, Process>()
+
+    fun modeOf(id: String): String? = sessions[id]?.mode
+
+    private fun prootArgv(rootfs: String, command: String): List<String> {
         val native = context.applicationInfo.nativeLibraryDir
         val root = File(rootfs)
         File(root, "var/lib/dsh-app/empty").mkdirs()
         File(root, "var/lib/dsh-app/shm").mkdirs()
-        val argv = mutableListOf(
+        return mutableListOf(
             "$native/libproot.so", "--kill-on-exit", "--link2symlink", "--sysvipc", "-L", "-0",
             "--rootfs=$rootfs", "--cwd=/root",
             "-b", "/dev", "-b", "/dev/urandom:/dev/random", "-b", "/proc",
@@ -225,20 +249,32 @@ class LinuxSessionManager(private val context: Context) {
             "LANG=C.UTF-8", "TERM=xterm-256color", "TMPDIR=/tmp",
             "/bin/sh", "-c", command,
         )
+    }
+
+    private fun startProot(rootfs: String, command: String): Process {
+        val native = context.applicationInfo.nativeLibraryDir
+        val root = File(rootfs)
+        return launchLinuxProcess(prootArgv(rootfs, command), mapOf(
+            "PROOT_LOADER" to "$native/libproot-loader.so",
+            "PROOT_TMP_DIR" to tmpDir.absolutePath,
+            "PROOT_L2S_DIR" to "${root.path}/root/.l2s",
+            "LD_LIBRARY_PATH" to native,
+        ), context.filesDir)
+    }
+
+    private fun drain(process: Process, out: StringBuilder, err: StringBuilder) {
+        val t1 = Thread { process.inputStream.bufferedReader().use { reader -> reader.forEachLine { l -> if (out.length < 65536) out.append(l).append('\n') } } }
+        val t2 = Thread { process.errorStream.bufferedReader().use { reader -> reader.forEachLine { l -> if (err.length < 65536) err.append(l).append('\n') } } }
+        t1.isDaemon = true; t2.isDaemon = true; t1.start(); t2.start()
+    }
+
+    private fun prootExec(rootfs: String, command: String, timeout: Long): Map<String, Any?> {
         return try {
-            val process = launchLinuxProcess(argv, mapOf(
-                "PROOT_LOADER" to "$native/libproot-loader.so",
-                "PROOT_TMP_DIR" to tmpDir.absolutePath,
-                "PROOT_L2S_DIR" to "${root.path}/root/.l2s",
-                "LD_LIBRARY_PATH" to native,
-            ), context.filesDir)
+            val process = startProot(rootfs, command)
             val out = StringBuilder(); val err = StringBuilder()
-            val t1 = Thread { process.inputStream.bufferedReader().use { it.forEachLine { l -> out.append(l).append('\n') } } }
-            val t2 = Thread { process.errorStream.bufferedReader().use { it.forEachLine { l -> err.append(l).append('\n') } } }
-            t1.isDaemon = true; t2.isDaemon = true; t1.start(); t2.start()
+            drain(process, out, err)
             val finished = process.waitFor(timeout, TimeUnit.MILLISECONDS)
             if (!finished) { process.destroyForcibly(); return mapOf("ok" to false, "code" to "timeout", "stdout" to out.toString().take(65536), "stderr" to err.toString().take(65536)) }
-            t1.join(1000); t2.join(1000)
             mapOf(
                 "ok" to (process.exitValue() == 0), "exitCode" to process.exitValue(),
                 "stdout" to out.toString().take(65536), "stderr" to err.toString().take(65536),
@@ -248,7 +284,40 @@ class LinuxSessionManager(private val context: Context) {
         }
     }
 
+    /**
+     * 起一个常驻 PRoot 进程（Xvfb/XFCE 等后台服务）。
+     * PRoot 带 --kill-on-exit，同步 runCommand 一结束就会清掉它的所有 tracee，所以后台桌面必须
+     * 用这里的常驻进程：命令里最后 `wait`，进程随桌面一起活着；stop 时先 pkill 再销毁进程。
+     */
+    fun spawnDetached(id: String, command: String): Map<String, Any?> {
+        val session = sessions[id] ?: return mapOf("ok" to false, "code" to "unknown_session")
+        if (command.isEmpty() || command.length > 8192) return mapOf("ok" to false, "code" to "bad_command")
+        if (session.mode != "proot") return mapOf("ok" to false, "code" to "unsupported_mode")
+        return try {
+            keepers.remove(id)?.destroyForcibly()
+            val process = startProot(session.rootfs, command)
+            keepers[id] = process
+            // 排空输出，避免客人进程写满管道阻塞；退出后清掉登记。
+            val t1 = Thread { runCatching { process.inputStream.bufferedReader().forEachLine { } } }
+            val t2 = Thread { runCatching { process.errorStream.bufferedReader().forEachLine { } } }
+            t1.isDaemon = true; t2.isDaemon = true; t1.start(); t2.start()
+            Thread {
+                runCatching { process.waitFor() }
+                keepers.remove(id, process)
+            }.apply { isDaemon = true }.start()
+            mapOf("ok" to true)
+        } catch (e: Exception) {
+            mapOf("ok" to false, "code" to e.javaClass.simpleName, "message" to (e.message ?: ""))
+        }
+    }
+
+    fun stopDetached(id: String) {
+        keepers.remove(id)?.let { runCatching { it.destroyForcibly() } }
+    }
+
     fun close() {
+        keepers.values.forEach { runCatching { it.destroyForcibly() } }
+        keepers.clear()
         helper.close()
         sessions.clear()
     }

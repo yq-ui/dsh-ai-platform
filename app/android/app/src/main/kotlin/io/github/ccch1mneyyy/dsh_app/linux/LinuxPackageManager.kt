@@ -5,7 +5,10 @@ object LinuxPackageManager {
     private val PKG = Regex("^[a-z0-9][a-z0-9+.-]{0,63}$")
 
     fun build(action: String, packages: List<String> = emptyList(), term: String = ""): Map<String, Any?> {
-        val base = "DEBIAN_FRONTEND=noninteractive apt-get"
+        // 手机网络常见 IPv6 无路由，apt 优先 IPv6 会卡住/失败；强制 IPv4 并加重试与超时。
+        val base = "DEBIAN_FRONTEND=noninteractive apt-get " +
+            "-o Acquire::ForceIPv4=true -o Acquire::Retries=3 -o Acquire::http::Timeout=30 " +
+            "-o Acquire::https::Timeout=30 -o APT::Sandbox::User=root"
         return when (action) {
             "update" -> mapOf("ok" to true, "command" to "$base update")
             "upgrade" -> mapOf("ok" to true, "command" to "$base upgrade -y")
@@ -18,8 +21,10 @@ object LinuxPackageManager {
                 for (pkg in packages) {
                     if (!PKG.matches(pkg)) return mapOf("ok" to false, "code" to "invalid_package:$pkg")
                 }
-                val flag = if (action == "install") "install -y --no-install-recommends" else "remove -y"
-                mapOf("ok" to true, "command" to "$base $flag ${packages.joinToString(" ")}")
+                val flag = if (action == "install") "install -y --no-install-recommends -f" else "remove -y"
+                // 上次安装被系统中断时 dpkg 会留下未配置包，先配置完再装，避免一直报错。
+                val heal = if (action == "install") "dpkg --configure -a >/dev/null 2>&1 || true; " else ""
+                mapOf("ok" to true, "command" to "$heal$base $flag ${packages.joinToString(" ")}")
             }
             else -> mapOf("ok" to false, "code" to "unknown_action")
         }

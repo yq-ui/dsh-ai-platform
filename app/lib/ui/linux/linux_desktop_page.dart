@@ -21,6 +21,8 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
   Timer? _timer;
   Uint8List? _frame;
   bool _busy = false;
+  bool _polling = false;
+  int _frameFails = 0;
   String _status = '';
   final _text = TextEditingController();
 
@@ -56,28 +58,61 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
       setState(() => _status = '正在启动 XFCE…');
       var r = await bridge.desktopAction('start', session.id);
       if (r['ok'] != true && r['code'] == 'desktop_packages_missing') {
+        final missing = '${r['missing'] ?? ''}'.trim();
         if (mounted) {
           setState(
-            () => _status = '首次进入桌面：正在自动安装 XFCE/xvfb/xdotool（需联网，可能十几分钟）…',
+            () => _status =
+                '首次进入桌面：正在安装 XFCE、Xvfb、xdotool、ImageMagick 等（约 500 MB，需联网，可能十几分钟）'
+                '${missing.isEmpty ? '' : '；缺少：$missing'}…',
           );
         }
-        await bridge.packages(session.id, 'update');
-        await bridge.packages(session.id, 'install', packages: desktopPackages);
+        final update = await bridge.packages(session.id, 'update');
+        if (!mounted) return;
+        if (update['ok'] != true) {
+          setState(() => _status = '更新 Debian 软件源失败：${_brief(update)}');
+          return;
+        }
+        final install = await bridge.packages(
+          session.id,
+          'install',
+          packages: desktopPackages,
+        );
+        if (!mounted) return;
+        if (install['ok'] != true) {
+          setState(() => _status = '安装桌面组件失败：${_brief(install)}');
+          return;
+        }
         if (mounted) setState(() => _status = '组件装完，正在启动 XFCE…');
         r = await bridge.desktopAction('start', session.id);
       }
       if (!mounted) return;
-      if (r['ok'] == true) {
+      if (r['ok'] == true || r['code'] == 'already_running') {
         _startPolling();
         setState(() => _status = '桌面已启动');
       } else {
-        setState(() => _status = '启动失败：${r['code']}');
+        final missing = '${r['missing'] ?? ''}'.trim();
+        final extra = missing.isEmpty ? '' : '（缺少：$missing）';
+        setState(() => _status = '启动失败：${r['code']}$extra');
       }
     } catch (e) {
       if (mounted) setState(() => _status = '启动失败：$e');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// 只取 apt 输出最后几行，太长会把界面顶没。
+  String _brief(Map<Object?, Object?> r) {
+    final err = '${r['stderr'] ?? ''}'.trim();
+    final out = '${r['stdout'] ?? ''}'.trim();
+    final text = err.isNotEmpty ? err : out;
+    final code = '${r['code'] ?? ''}'.trim();
+    if (text.isEmpty) return code.isEmpty ? '未知错误' : code;
+    final lines = text.split('\n').where((l) => l.trim().isNotEmpty).toList();
+    final tail = lines
+        .sublist(lines.length > 4 ? lines.length - 4 : 0)
+        .join(' / ');
+    return code.isEmpty ? tail : '$code $tail';
   }
 
   Future<void> _stop() async {
@@ -101,12 +136,30 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
 
   void _startPolling() {
     _timer?.cancel();
+    _frameFails = 0;
     _timer = Timer.periodic(const Duration(milliseconds: 400), (_) async {
+      if (_polling) return;
       final session = ref.read(linuxProvider).session;
       if (session == null) return;
-      final r = await ref.read(linuxBridgeProvider).desktopFrame(session.id);
-      final bytes = r['bytes'];
-      if (bytes is Uint8List && mounted) setState(() => _frame = bytes);
+      _polling = true;
+      try {
+        final r = await ref.read(linuxBridgeProvider).desktopFrame(session.id);
+        if (!mounted) return;
+        final bytes = r['bytes'];
+        if (bytes is Uint8List) {
+          _frameFails = 0;
+          setState(() => _frame = bytes);
+        } else {
+          _frameFails += 1;
+          if (_frameFails == 8) {
+            setState(() => _status = '桌面已启动，但还没截到画面（${r['code'] ?? '无画面'}）');
+          }
+        }
+      } catch (_) {
+        _frameFails += 1;
+      } finally {
+        _polling = false;
+      }
     });
   }
 
