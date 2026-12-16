@@ -1,4 +1,4 @@
-# Starts the bundled desktop rootfs under PRoot on an arm64 runner, verifies the
+# Starts the bundled desktop rootfs on an arm64 runner (native chroot), verifies the
 # readiness marker / XFCE processes and captures a real frame. Manual only.
 name: Smoke desktop rootfs
 
@@ -21,16 +21,18 @@ jobs:
           mkdir rootfs
           sudo tar -xJf rootfs.tar.xz -C rootfs
 
-      - name: Install proot
+      - name: Mount guest filesystems
         run: |
-          sudo apt-get update
-          sudo apt-get -y install proot
+          set -euo pipefail
+          sudo mount -t proc proc rootfs/proc
+          sudo mount --bind /dev rootfs/dev
+          sudo mount --bind /sys rootfs/sys
 
-      - name: Start XFCE under proot
+      - name: Start XFCE in the guest (chroot)
         run: |
           set -euo pipefail
           ROOT="$PWD/rootfs"
-          cat > /tmp/start.sh <<'EOF'
+          sudo tee "$ROOT/tmp/start.sh" >/dev/null <<'EOF'
           export DISPLAY=:0
           export XDG_RUNTIME_DIR=/run/user/0
           mkdir -p /run/user/0 /tmp/.X11-unix
@@ -57,8 +59,7 @@ jobs:
           fi
           wait
           EOF
-          sudo env -i HOME=/root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-            proot -0 -r "$ROOT" -b /proc -b /dev -b /sys -w /root /bin/bash /tmp/start.sh > /tmp/smoke-start.out 2>&1 &
+          sudo chroot rootfs /bin/bash /tmp/start.sh > /tmp/smoke-start.out 2>&1 &
           for i in $(seq 1 100); do
             if sudo test -f "$ROOT/tmp/dsh-desktop-ready"; then break; fi
             sleep 1
@@ -66,24 +67,25 @@ jobs:
           echo "marker: $(sudo cat "$ROOT/tmp/dsh-desktop-ready" 2>/dev/null || echo missing)"
           echo '--- xfce.log ---'; sudo tail -30 "$ROOT/tmp/xfce.log" 2>/dev/null || true
           echo '--- xvfb.log ---'; sudo tail -10 "$ROOT/tmp/xvfb.log" 2>/dev/null || true
-          echo '--- proot output ---'; sudo tail -20 /tmp/smoke-start.out 2>/dev/null || true
+          echo '--- chroot output ---'; tail -20 /tmp/smoke-start.out 2>/dev/null || true
           sudo pgrep -a Xvfb || true
+          sudo pgrep -a xfce4-session || true
+          sudo pgrep -a xfwm4 || true
           test "$(sudo cat "$ROOT/tmp/dsh-desktop-ready" 2>/dev/null || echo missing)" = "ok"
 
       - name: Capture a frame from the running X server
         run: |
           set -euo pipefail
           ROOT="$PWD/rootfs"
-          sudo proot -0 -r "$ROOT" -b /proc -b /dev -b /sys -w /root \
-            /usr/bin/env -i HOME=/root PATH=/usr/sbin:/usr/bin:/sbin:/bin DISPLAY=:0 /bin/bash -c '
-              set -e
-              if command -v magick >/dev/null 2>&1; then
-                magick import -window root -quality 70 /tmp/smoke.jpg
-              else
-                import -window root -quality 70 /tmp/smoke.jpg
-              fi
-              ls -l /tmp/smoke.jpg
-            '
+          sudo chroot rootfs /usr/bin/env -i HOME=/root PATH=/usr/sbin:/usr/bin:/sbin:/bin DISPLAY=:0 /bin/bash -c '
+            set -e
+            if command -v magick >/dev/null 2>&1; then
+              magick import -window root -quality 70 /tmp/smoke.jpg
+            else
+              import -window root -quality 70 /tmp/smoke.jpg
+            fi
+            ls -l /tmp/smoke.jpg
+          '
           sudo cp "$ROOT/tmp/smoke.jpg" smoke.jpg
           ls -l smoke.jpg
           file smoke.jpg
@@ -93,3 +95,7 @@ jobs:
           name: desktop-smoke
           path: smoke.jpg
           if-no-files-found: error
+
+      - name: Unmount guest filesystems
+        if: always()
+        run: sudo umount rootfs/proc rootfs/dev rootfs/sys >/dev/null 2>&1 || true
