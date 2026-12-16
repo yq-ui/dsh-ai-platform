@@ -47,6 +47,7 @@ class LinuxDesktopManager(private val sessions: LinuxSessionManager) {
         pkill -f '[x]fce4-panel' 2>/dev/null || true
         pkill -f '[X]vfb :0' 2>/dev/null || true
         sleep 1
+        rm -f /tmp/.X0-lock /tmp/.X0-lock.tmp /tmp/.tX0-lock /tmp/.X11-unix/X0 2>/dev/null || true
         command -v dbus-uuidgen >/dev/null 2>&1 && dbus-uuidgen --ensure=/etc/machine-id 2>/dev/null || true
         nohup Xvfb :0 -screen 0 1280x720x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &
         for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40; do

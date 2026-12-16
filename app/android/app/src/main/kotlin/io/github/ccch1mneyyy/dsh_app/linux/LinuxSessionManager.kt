@@ -233,6 +233,10 @@ class LinuxSessionManager(private val context: Context) {
         val root = File(rootfs)
         File(root, "var/lib/dsh-app/empty").mkdirs()
         File(root, "var/lib/dsh-app/shm").mkdirs()
+        // PRoot --link2symlink 的硬链接后备目录（PROOT_L2S_DIR）。引擎运行时 rootfs
+        // 由 rtbuild 预建了 root/.l2s，但 Debian 完整版 rootfs 没有；缺了它任何 link(2)
+        // 都会返回 ENOENT（Xvfb 创建 /tmp/.X0-lock 即报 Linking lock file failed）。
+        File(root, "root/.l2s").mkdirs()
         return mutableListOf(
             "$native/libproot.so", "--kill-on-exit", "--link2symlink", "--sysvipc", "-L", "-0",
             "--rootfs=$rootfs", "--cwd=/root",
