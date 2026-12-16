@@ -66,15 +66,23 @@ def main():
         with tarfile.open(archive, "r:*") as tar:
             tar.extractall(rootfs, filter="tar")
         with tarfile.open(args.extras, "r:*") as tar:
-            names = tar.getnames()
+            members = tar.getmembers()
             need = "opt/dsh-go/bundled/manifest.json"
-            if need not in names:
-                raise SystemExit("bake_extras: extras has no " + need)
-            # 只接受 extras 里的 opt/dsh-go/bundled 前缀，避免意外覆盖其它路径。
-            for member in tar.getmembers():
-                name = member.name.lstrip("./")
+            # 先做严格前缀与 .. 校验；lstrip("./") 会把 "../opt/..." 也剥成合法前缀，
+            # 不能用于这种安全检查。
+            names = set()
+            for member in members:
+                name = member.name
+                while name.startswith("./"):
+                    name = name[2:]
+                parts = [p for p in name.split("/") if p]
+                if ".." in parts or name.startswith("/"):
+                    raise SystemExit("bake_extras: unsafe extras path " + member.name)
                 if name != "opt/dsh-go/bundled" and not name.startswith("opt/dsh-go/bundled/"):
                     raise SystemExit("bake_extras: unexpected extras path " + member.name)
+                names.add(name)
+            if need not in names:
+                raise SystemExit("bake_extras: extras has no " + need)
             tar.extractall(rootfs, filter="tar")
 
         target = os.path.join(rootfs, "opt/dsh-go/bundled")

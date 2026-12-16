@@ -115,7 +115,18 @@ class LinuxController extends Notifier<LinuxView> {
     try {
       final info = await _bridge.sessionInfo();
       final id = info['session'];
-      if (id is! String || id.isEmpty) return;
+      if (id is! String || id.isEmpty) {
+        // Kotlin 侧已经没有会话（App 重启/会话被停）：清掉可能残留的旧会话。
+        if (state.session != null) {
+          state = state.copyWith(
+            session: null,
+            activeOs: '',
+            activeFull: false,
+            activeMode: '',
+          );
+        }
+        return;
+      }
       final mode = info['mode'] is String ? info['mode'] as String : 'proot';
       final rootfs = info['rootfs'] is String ? info['rootfs'] as String : '';
       state = state.copyWith(
@@ -139,6 +150,10 @@ class LinuxController extends Notifier<LinuxView> {
         state = state.copyWith(
           busy: false,
           installing: false,
+          session: null,
+          activeOs: '',
+          activeFull: false,
+          activeMode: '',
           error: _describe('完整版', r.code),
         );
         return;
@@ -146,7 +161,11 @@ class LinuxController extends Notifier<LinuxView> {
       state = state.copyWith(
         busy: false,
         installing: false,
-        session: LinuxSession(id: r.sessionId, mode: r.mode, rootfs: ''),
+        session: LinuxSession(
+          id: r.sessionId,
+          mode: r.mode,
+          rootfs: r.rootfs,
+        ),
         activeOs: r.os,
         activeFull: r.full,
         activeMode: r.mode,
@@ -167,12 +186,23 @@ class LinuxController extends Notifier<LinuxView> {
     try {
       final r = await _bridge.readyNative();
       if (!r.ok || r.sessionId.isEmpty) {
-        state = state.copyWith(busy: false, error: _describe('原生版', r.code));
+        state = state.copyWith(
+          busy: false,
+          session: null,
+          activeOs: '',
+          activeFull: false,
+          activeMode: '',
+          error: _describe('原生版', r.code),
+        );
         return;
       }
       state = state.copyWith(
         busy: false,
-        session: LinuxSession(id: r.sessionId, mode: r.mode, rootfs: ''),
+        session: LinuxSession(
+          id: r.sessionId,
+          mode: r.mode,
+          rootfs: r.rootfs,
+        ),
         activeOs: r.os,
         activeFull: r.full,
         activeMode: r.mode,

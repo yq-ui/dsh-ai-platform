@@ -188,15 +188,19 @@ class LinuxSessionManager(private val context: Context) {
         }
     }
 
-    /** 只保留最近一个会话：换系统或重启前先停掉旧的。 */
+    /** 只保留最近一个会话：换系统或重启前先停掉旧的常驻进程。 */
     fun startFresh(requestedMode: String, rootfs: String): Map<String, Any?> {
         val old = sessions.keys.toList()
-        for (k in old) sessions.remove(k)
+        for (k in old) {
+            stopDetached(k)
+            sessions.remove(k)
+        }
         return start(requestedMode, rootfs)
     }
 
     fun stop(id: String): Map<String, Any?> {
         val session = sessions.remove(id) ?: return mapOf("ok" to false, "code" to "unknown_session")
+        stopDetached(id)
         return mapOf("ok" to true, "session" to id, "mode" to session.mode)
     }
 

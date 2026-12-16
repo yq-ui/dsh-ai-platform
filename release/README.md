@@ -3,13 +3,13 @@
 | 项 | 值 |
 |---|---|
 | 文件 | `dsh-ai-platform-arm64.apk` |
-| 大小 | 1,560,710,940 字节 |
-| SHA-256 | `a2d235843e91150e349f1b6fdba8f97ec0441f7872f0ef249724d9ffee55f121` |
+| 大小 | 1,560,743,633 字节 |
+| SHA-256 | `b6a189d53758dab0a8cb34faeb6eded4fe9869794712c1cfaa7cb5cd38881071` |
 | 包名 | `io.github.ccch1mneyyy.dsh_app.test`（side 版，与正式版 `io.github.ccch1mneyyy.dsh_app` 并存，数据独立） |
 | 应用名 | `DSH AI Platform` |
 | 版本 | 1.9.2+1，minSdk 26，targetSdk 28，arm64-v8a |
 | 签名 | Android Debug，证书 SHA-256 `E6:6F:5C:20:05:DC:2D:AE:49:9A:4C:CB:06:F7:31:7E:C4:BB:41:2B:A8:07:C4:64:19:CA:A7:6E:E9:41:97:DC`（固定 `ci/debug.keystore`，后续构建同签名可原地升级） |
-| 构建 | GitHub Actions run `49657249748`（源码 `yq-ui/dsh-ai-platform@2f3d00ac`，自定义构建，内置技能/插件/工具） |
+| 构建 | GitHub Actions run `49688677328`（源码 `yq-ui/dsh-ai-platform@28f5ff30`，自定义构建，内置技能/插件/工具） |
 | 内容 | **完整版 Debian 13 内置**（`assets/linux/debian_13_rootfs.tar.xz`，85,009,380 字节）、原生版 Ubuntu 24.04 运行时、proot 4 件套、Box64、Linux 工作台（「当前系统」卡片显示真实 os-release 标识、一键启动完整版/原生版按钮、自动解压、自动起会话、进度条）、Root 多通道检测与刷新、桌面一键自动装组件、MCP 工具中心、BOT 团队预设页；自构版已去掉首次「认准官方下载渠道」页、「使用与隐私说明」弹层、设置「帮助与关于」整组、远程更新入口；**内置 388 个技能、27 个 Cordis 插件、3 个非 bundle 插件、9 个 dsh-go 原生插件、REA/craft/dshcard/openmotion/browser 数据、Ghidra+JDK21+jadx+frida+r2+apktool+aapt+ffmpeg+Chromium 工具链**（详见 `BUNDLED_CONTENT.md`） |
 
 验包：runtime manifest、rootfs 归档、4 个 proot `.so` 全部存在；Debian 归档（85 MB）已通过 SHA-256 校验；side 包名 `.test`；应用名 `DSH AI Platform`。
@@ -30,6 +30,7 @@ adb install -r dsh-ai-platform-arm64.apk
 - 点「一键启动完整版 Linux（Debian 13）」：没装过自动解压内置归档、自动起会话，不用点安装、不用填路径、不用给存储权限。
 - 旁边可切「原生版」（App 自带 Ubuntu 24.04，不含桌面组件）。
 - 点「Linux 桌面」→「一键进入桌面」，自动准备完整版并自动 apt 安装 XFCE/xvfb/xdotool（需联网，首次较慢）。
+- 桌面截屏兼容 Debian 13 的 ImageMagick 7（`magick` / `magick-im7.q16` / `import-im7.q16`，不再假设有 `/usr/bin/import`）；PRoot 会话用常驻进程保持 Xvfb/XFCE，不再被 `--kill-on-exit` 清掉；apt 强制 IPv4、加超时重试、改 DEB822 源、安装前 `dpkg --configure -a` 自愈；apt/启动失败的具体原因会直接显示在状态行。
 - apt 源自动换清华镜像（HTTP）、自动补 DNS；apt 超时 30 分钟，会话命令上限 40 分钟。
 
 ## 说明

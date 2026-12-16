@@ -17,7 +17,8 @@
 //      （@cocofhu/anime-find 导入已移除的 settings API）会让 profile 报
 //      "did not activate"。把用户上报的坏插件留在启用位会让每次启动都失败，所以
 //      记到 profile 的 bundled-disabled.json 里，下次启动自动从 bundles 移出并记录原因。
-import { existsSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { cp, lstat, mkdir, readFile, readdir, readlink, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
@@ -26,15 +27,18 @@ const BLOCK_END = '# <<< dsh-ai-platform bundled plugins (managed)';
 const SKILL_MARKER = '.dsh-bundled';
 const DISABLED_FILE = 'bundled-disabled.json';
 
-const NON_BUNDLE_PATCH = `${BLOCK_BEGIN}
+// home 不写死 /root/.dsh：iOS/鸿蒙与测试的 DSH_HOME 可能不同。
+function nonBundlePatch(home) {
+  return `${BLOCK_BEGIN}
 - insert:
     - id: image-motion
       name: local-image-motion
 - insert:
     - id: dshcard
-      name: /root/.dsh/dshcard/plugin/index.js
+      name: ${join(home, 'dshcard', 'plugin', 'index.js')}
 ${BLOCK_END}
 `;
+}
 
 async function present(path) {
   try {
@@ -63,11 +67,13 @@ async function linkOrKeep(dest, target) {
   return 'relinked';
 }
 
-async function copySkills(home, bundleRoot) {
+async function copySkills(home, bundleRoot, contentVersion) {
   const srcRoot = join(bundleRoot, 'skills');
   if (!existsSync(srcRoot)) return 0;
   const dstRoot = join(home, 'skills');
   await mkdir(dstRoot, { recursive: true });
+  // 标记里带上素材版本：同一版本每次启动不再重拷全部技能（388 个目录很慢）。
+  const markerText = `由 dsh-ai-platform 内置（${contentVersion}）；修改可能被新版本覆盖\n`;
   let copied = 0;
   for (const entry of await readdir(srcRoot, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
@@ -76,11 +82,18 @@ async function copySkills(home, bundleRoot) {
     const dst = join(dstRoot, entry.name);
     const marker = join(dst, SKILL_MARKER);
     if (await present(dst)) {
-      if (!(await present(marker))) continue; // 用户自己的同名技能，不动
+      let current = null;
+      try {
+        current = await readFile(marker, 'utf8');
+      } catch {
+        current = null;
+      }
+      if (current === null) continue; // 用户自己的同名技能，不动
+      if (current === markerText) continue; // 已是最新内置版本
       await rm(dst, { recursive: true, force: true });
     }
     await cp(src, dst, { recursive: true, dereference: true, force: true });
-    await writeFile(marker, '由 dsh-ai-platform 内置；修改可能被新版本覆盖\n');
+    await writeFile(marker, markerText);
     copied += 1;
   }
   return copied;
@@ -169,7 +182,8 @@ async function registerPlugins(profileDir, bundleRoot, manifest, knownBad = KNOW
   const compat = compatBefore === null ? {} : structuredClone(compatBefore);
   let compatChanged = false;
   for (const [key, versions] of Object.entries(manifest.compat ?? {})) {
-    const name = key.slice(0, key.lastIndexOf('@'));
+    const at = key.lastIndexOf('@');
+    const name = at > 0 ? key.slice(0, at) : key;
     if (bad.has(name)) continue;
     const list = Array.isArray(compat[key]) ? compat[key] : [];
     for (const version of versions) {
@@ -205,10 +219,11 @@ async function materialize(home, bundleRoot, manifest) {
   }
 }
 
-async function ensureNonBundleRows(profileDir) {
+async function ensureNonBundleRows(profileDir, home) {
   const file = join(profileDir, 'cordis.patch.yml');
   let text = existsSync(file) ? await readFile(file, 'utf8') : '';
   if (text.includes(BLOCK_BEGIN)) return false;
+  const patch = nonBundlePatch(home);
   // DSH 生成的初始 patch 文件是注释 + 空数组 `[]`；直接追加 `- insert:` 会让 YAML
   // 变成两个根节点导致启动解析失败。去掉空数组行再追加受管块。
   const lines = text.split(/\r?\n/);
@@ -217,7 +232,7 @@ async function ensureNonBundleRows(profileDir) {
     return !(t === '[]' || t === '---' || t === '...');
   });
   const base = kept.join('\n').replace(/\s*$/, '');
-  const merged = base ? `${base}\n${NON_BUNDLE_PATCH}` : NON_BUNDLE_PATCH;
+  const merged = base ? `${base}\n${patch}` : patch;
   await writeFile(file, merged, { mode: 0o600 });
   return true;
 }
@@ -238,11 +253,13 @@ export async function installBundledContent({
 }) {
   const manifestPath = join(bundleRoot, 'manifest.json');
   if (!existsSync(manifestPath)) return { skipped: true };
-  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
-  const skills = await copySkills(home, bundleRoot);
+  const manifestText = await readFile(manifestPath, 'utf8');
+  const manifest = JSON.parse(manifestText);
+  const contentVersion = createHash('sha256').update(manifestText).digest('hex').slice(0, 16);
+  const skills = await copySkills(home, bundleRoot, contentVersion);
   const plugins = await registerPlugins(profileDir, bundleRoot, manifest, knownBad);
   await materialize(home, bundleRoot, manifest);
-  await ensureNonBundleRows(profileDir);
+  await ensureNonBundleRows(profileDir, home);
   logger?.log?.(`[dsh-app] bundled content: ${skills} skills, ${plugins.length} plugins`);
   return { skills, plugins: plugins.length };
 }

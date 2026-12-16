@@ -43,6 +43,15 @@ class LinuxPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel
     override fun onListen(arguments: Any?, events: EventChannel.EventSink?) { sink = events }
     override fun onCancel(arguments: Any?) { sink = null }
 
+    /** 开始新会话前，把旧会话的桌面和常驻 PRoot 进程一并停掉，避免 Xvfb 残留占用。 */
+    private fun stopActiveSessions() {
+        for (s in manager.status()) {
+            val id = s["id"] as? String ?: continue
+            desktop.stop(id)
+            manager.stop(id)
+        }
+    }
+
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         // 进度查询不走单线程 worker：解压时 worker 被占着，走队列会让进度一直停在 0。
         if (call.method == "installProgress") {
@@ -58,6 +67,8 @@ class LinuxPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel
                     "installRootfs" -> {
                         val archive = File(call.argument<String>("archive") ?: "")
                         val r = installer.install(archive) { read, total ->
+                            manager.installRead = read
+                            manager.installTotal = total
                             main.post { sink?.success(mapOf("event" to "installProgress", "read" to read, "total" to total)) }
                         }
                         mapOf("ok" to r.ok, "code" to r.code, "rootfs" to r.rootfs)
@@ -78,6 +89,7 @@ class LinuxPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel
                     }
                     // 一键完整版：缺安装就解压内置归档，再起会话，返回真实 OS 名。
                     "readyFull" -> {
+                        stopActiveSessions()
                         if (!installer.installed()) {
                             val r = manager.prepareBundled()
                             if (r["ok"] != true) {
@@ -103,6 +115,7 @@ class LinuxPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel
                     }
                     // 一键原生版：App 自带的 Ubuntu 运行环境起会话。
                     "readyNative" -> {
+                        stopActiveSessions()
                         val native = File(appContext.filesDir, "runtime/rootfs")
                         if (!File(native, "bin/sh").isFile) {
                             mapOf("ok" to false, "code" to "native_not_ready", "full" to false, "os" to "", "mode" to "", "session" to "")
@@ -116,7 +129,11 @@ class LinuxPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel
                             )
                         }
                     }
-                    "sessionStop" -> manager.stop(call.argument<String>("session") ?: "")
+                    "sessionStop" -> {
+                        val id = call.argument<String>("session") ?: ""
+                        desktop.stop(id)
+                        manager.stop(id)
+                    }
                     "sessionStatus" -> mapOf("ok" to true, "sessions" to manager.status())
                     "exec" -> manager.runCommand(call.argument<String>("session") ?: "", call.argument<String>("command") ?: "",
                         (call.argument<Number>("timeoutMs")?.toLong()) ?: 30_000L)
@@ -157,6 +174,8 @@ class LinuxPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel
                                     staged.outputStream().use { output -> input.copyTo(output, 1 shl 16) }
                                 }
                                 val r = installer.install(staged) { read, total ->
+                                    manager.installRead = read
+                                    manager.installTotal = total
                                     main.post { sink?.success(mapOf("event" to "installProgress", "read" to read, "total" to total)) }
                                 }
                                 mapOf("ok" to r.ok, "code" to r.code, "rootfs" to r.rootfs)
@@ -168,16 +187,22 @@ class LinuxPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel
                         }
                     }
                     "installBox64" -> {
-                        val target = java.io.File(installer.rootfsDir, "usr/local/bin/box64")
-                        try {
-                            target.parentFile?.mkdirs()
-                            appContext.assets.open("runtime/box64/box64").use { input ->
-                                target.outputStream().use { output -> input.copyTo(output) }
+                        // 目标只有完整版 rootfs。未安装时不能先建出 files/linux/debian13 目录：
+                        // DebianInstaller.install 会把它当成“已存在安装”而拒绝首次解压。
+                        if (!installer.installed()) {
+                            mapOf("ok" to false, "code" to "rootfs_not_installed")
+                        } else {
+                            val target = java.io.File(installer.rootfsDir, "usr/local/bin/box64")
+                            try {
+                                target.parentFile?.mkdirs()
+                                appContext.assets.open("runtime/box64/box64").use { input ->
+                                    target.outputStream().use { output -> input.copyTo(output) }
+                                }
+                                target.setExecutable(true, false)
+                                mapOf("ok" to true, "path" to target.absolutePath)
+                            } catch (e: Exception) {
+                                mapOf("ok" to false, "code" to e.javaClass.simpleName)
                             }
-                            target.setExecutable(true, false)
-                            mapOf("ok" to true, "path" to target.absolutePath)
-                        } catch (e: Exception) {
-                            mapOf("ok" to false, "code" to e.javaClass.simpleName)
                         }
                     }
                     "box64Status" -> {

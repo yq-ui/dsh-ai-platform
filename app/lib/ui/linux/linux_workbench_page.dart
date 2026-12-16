@@ -46,7 +46,7 @@ class _LinuxWorkbenchPageState extends ConsumerState<LinuxWorkbenchPage> {
   }
 
   /// 解压/启动期间轮询进度，按钮变灰，避免重复点。
-  Future<void> _withProgress(Future<void> Function() action) async {
+  Future<T> _withProgress<T>(Future<T> Function() action) async {
     _poll?.cancel();
     _poll = Timer.periodic(const Duration(milliseconds: 600), (_) async {
       try {
@@ -61,7 +61,7 @@ class _LinuxWorkbenchPageState extends ConsumerState<LinuxWorkbenchPage> {
       }
     });
     try {
-      await action();
+      return await action();
     } finally {
       _poll?.cancel();
       _poll = null;
@@ -178,7 +178,7 @@ class _LinuxWorkbenchPageState extends ConsumerState<LinuxWorkbenchPage> {
                     const SizedBox(height: 4),
                     SelectableText('系统标识：${view.activeOs}'),
                   ],
-                  if (view.installing) ...[
+                  if (view.installing || _ratio != null) ...[
                     const SizedBox(height: 10),
                     LinearProgressIndicator(value: _ratio),
                     const SizedBox(height: 4),
@@ -419,10 +419,13 @@ class _LinuxWorkbenchPageState extends ConsumerState<LinuxWorkbenchPage> {
                         : () async {
                             final path = _archive.text.trim();
                             if (path.isEmpty) return;
-                            final r = await ref
-                                .read(linuxBridgeProvider)
-                                .installRootfs(path);
-                            await controller.initPage();
+                            final r = await _withProgress(() async {
+                              final res = await ref
+                                  .read(linuxBridgeProvider)
+                                  .installRootfs(path);
+                              await controller.initPage();
+                              return res;
+                            });
                             if (context.mounted) {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 SnackBar(

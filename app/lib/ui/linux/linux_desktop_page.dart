@@ -251,27 +251,31 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
                     ),
                   );
                 }
-                final scale = constraints.maxWidth / _guestWidth;
-                final height = _guestHeight * scale;
-                return GestureDetector(
-                  onTapDown: (d) {
-                    final x = (d.localPosition.dx / scale).round().clamp(
-                      0,
-                      _guestWidth - 1,
-                    );
-                    final y = (d.localPosition.dy / scale).round().clamp(
-                      0,
-                      _guestHeight - 1,
-                    );
-                    _tap(x, y);
-                  },
-                  child: SizedBox(
-                    width: constraints.maxWidth,
-                    height: height,
-                    child: Image.memory(
-                      frame,
-                      fit: BoxFit.fill,
-                      gaplessPlayback: true,
+                // 画面按 16:9 等比缩放并居中；横屏/分屏时受高度约束，不再溢出。
+                final scale = (constraints.maxWidth / _guestWidth)
+                    .clamp(0.0, constraints.maxHeight / _guestHeight)
+                    .toDouble();
+                return Center(
+                  child: GestureDetector(
+                    onTapDown: (d) {
+                      final x = (d.localPosition.dx / scale).round().clamp(
+                        0,
+                        _guestWidth - 1,
+                      );
+                      final y = (d.localPosition.dy / scale).round().clamp(
+                        0,
+                        _guestHeight - 1,
+                      );
+                      _tap(x, y);
+                    },
+                    child: SizedBox(
+                      width: _guestWidth * scale,
+                      height: _guestHeight * scale,
+                      child: Image.memory(
+                        frame,
+                        fit: BoxFit.fill,
+                        gaplessPlayback: true,
+                      ),
                     ),
                   ),
                 );

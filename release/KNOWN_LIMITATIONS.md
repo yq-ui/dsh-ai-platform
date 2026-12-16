@@ -8,5 +8,5 @@
 6. 团队/智能体：原生编排可用；CrewAI、CAMEL 适配器需在客体里另装对应运行时。
 7. 内置的 27 个 Cordis 插件与 9 个 dsh-go 原生插件按用户本机已装版本打包；部分插件为 DSH 0.2.x 编写，profile 的 compatibility.json 已按 0.3.0-rc.1 授予版本豁免，若某个插件在 0.3 API 下运行失败只能在真机排查。
 8. 内置技能 388 个（宿主 389 个，site-login-playbook 的 SKILL.md 是悬空软链被跳过）。
-9. 工作台、完整 Linux 安装、CHROOT 会话与桌面流在真机上尚未完成端到端验证（手机操控通道曾被中断提示锁定）。
+9. 工作台、完整 Linux 安装、CHROOT 会话与桌面流在真机上尚未完成端到端验证（手机操控通道曾被中断提示锁定）。桌面已修复 Debian 13 ImageMagick 7 无 `/usr/bin/import` 的误判，以及 PRoot `--kill-on-exit` 杀后台桌面进程的问题；apt 失败原因现在会显示在状态行。
 10. CI 里 `downloads` HTTP 断言、`Generated files` 与 phone 测试 fixture 中止是长期存在的失败项，与本项目 Linux 改动无关。

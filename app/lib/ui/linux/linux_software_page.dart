@@ -17,7 +17,12 @@ class _LinuxSoftwarePageState extends ConsumerState<LinuxSoftwarePage> {
   Future<void> _run(Future<Map<Object?, Object?>> Function() call) async {
     final r = await call();
     if (!mounted) return;
-    setState(() => _output = '${r["stdout"] ?? r["code"] ?? ""}');
+    final out = '${r["stdout"] ?? ""}'.trim();
+    final err = '${r["stderr"] ?? ""}'.trim();
+    final code = '${r["code"] ?? ""}'.trim();
+    // apt 失败原因在 stderr 或稳定错误码里，不能只看 stdout。
+    final parts = [out, err].where((s) => s.isNotEmpty).toList();
+    setState(() => _output = parts.isNotEmpty ? parts.join('\n') : code);
   }
 
   Future<void> _installDesktop(String session) async {

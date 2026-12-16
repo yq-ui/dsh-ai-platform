@@ -78,13 +78,20 @@ class LinuxDesktopManager(private val sessions: LinuxSessionManager) {
     /** 供界面先探测依赖：缺什么直接返回，不必等首次安装失败。 */
     fun missing(session: String): Map<String, Any?> {
         val p = probe(session)
-        return mapOf("ok" to true, "missing" to (p["missing"] ?: ""), "capture" to (p["capture"] ?: ""))
+        return mapOf(
+            "ok" to (p["ok"] == true),
+            "missing" to (p["missing"] ?: ""),
+            "capture" to (p["capture"] ?: ""),
+        )
     }
 
     fun start(session: String): Map<String, Any?> {
         val state = status(session)
         if (state["running"] == true) return mapOf("ok" to false, "code" to "already_running")
         val p = probe(session)
+        if (p["ok"] != true) {
+            return mapOf("ok" to false, "code" to "exec_failed")
+        }
         val missing = (p["missing"] as? String).orEmpty()
         if (missing.isNotEmpty()) {
             return mapOf("ok" to false, "code" to "desktop_packages_missing", "missing" to missing)
@@ -124,7 +131,9 @@ class LinuxDesktopManager(private val sessions: LinuxSessionManager) {
     fun status(session: String): Map<String, Any?> {
         val result = sessions.runCommand(session, statusCommand, 8_000L)
         val stdout = result["stdout"] as? String ?: ""
-        val running = Regex("Xvfb|xfce4-session|xfwm4|xfce4-panel").containsMatchIn(stdout)
+        // 只认 XFCE 会话/窗口管理器/面板；“Xvfb 在跑”不等于桌面可用，
+        // 否则启动会提前报成功、截出一张空画面。
+        val running = Regex("xfce4-session|xfwm4|xfce4-panel").containsMatchIn(stdout)
         val display = Regex("DISPLAY=(:[0-9]{1,2})").find(stdout)?.groupValues?.get(1)
         return mapOf("ok" to true, "running" to running, "display" to display, "raw" to stdout)
     }

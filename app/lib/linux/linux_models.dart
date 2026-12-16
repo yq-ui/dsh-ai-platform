@@ -136,6 +136,7 @@ class LinuxReady {
     required this.os,
     required this.mode,
     this.sessionId = '',
+    this.rootfs = '',
     this.code = 'ok',
   });
 
@@ -144,6 +145,7 @@ class LinuxReady {
   final String os;
   final String mode;
   final String sessionId;
+  final String rootfs;
   final String code;
 
   factory LinuxReady.fromMap(Map<Object?, Object?> raw) => LinuxReady(
@@ -152,6 +154,7 @@ class LinuxReady {
     os: raw['os'] is String ? raw['os'] as String : '',
     mode: raw['mode'] is String ? raw['mode'] as String : 'proot',
     sessionId: raw['session'] is String ? raw['session'] as String : '',
+    rootfs: raw['rootfs'] is String ? raw['rootfs'] as String : '',
     code: raw['code'] is String
         ? raw['code'] as String
         : (raw['ok'] == true ? 'ok' : 'failed'),

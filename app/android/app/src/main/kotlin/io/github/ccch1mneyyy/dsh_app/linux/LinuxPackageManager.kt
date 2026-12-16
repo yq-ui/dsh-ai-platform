@@ -13,7 +13,7 @@ object LinuxPackageManager {
             "update" -> mapOf("ok" to true, "command" to "$base update")
             "upgrade" -> mapOf("ok" to true, "command" to "$base upgrade -y")
             "list" -> mapOf("ok" to true, "command" to "dpkg-query -W -f='\${Package}\\t\${Version}\\n'")
-            "search" -> if (Regex("^[a-z0-9+.-]{1,64}$", RegexOption.IGNORE_CASE).matches(term.trim()))
+            "search" -> if (Regex("^[a-z0-9][a-z0-9+.-]{0,63}$", RegexOption.IGNORE_CASE).matches(term.trim()))
                 mapOf("ok" to true, "command" to "apt-cache search --names-only ${term.trim()}")
             else mapOf("ok" to false, "code" to "invalid_term")
             "install", "remove" -> {

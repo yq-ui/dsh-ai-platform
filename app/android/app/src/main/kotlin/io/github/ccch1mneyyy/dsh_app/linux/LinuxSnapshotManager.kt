@@ -36,12 +36,21 @@ class LinuxSnapshotManager(private val context: Context, private val installer: 
         if (!snap.isDirectory) return mapOf("ok" to false, "code" to "snapshot_missing")
         val target = installer.rootfsDir
         val backup = File(installer.targetDir, "rootfs.before-restore-${System.currentTimeMillis()}")
+        var backedUp = false
         return try {
-            if (target.exists()) { if (!target.renameTo(backup)) return mapOf("ok" to false, "code" to "backup_failed") }
+            if (target.exists()) {
+                if (!target.renameTo(backup)) return mapOf("ok" to false, "code" to "backup_failed")
+                backedUp = true
+            }
             snap.copyRecursively(target, overwrite = true)
             backup.deleteRecursively()
             mapOf("ok" to true, "name" to name)
         } catch (e: Exception) {
+            // 复制中途失败时把半截 rootfs 删掉、换回备份，否则一次失败的恢复会永久丢掉原系统。
+            if (backedUp && backup.exists()) {
+                target.deleteRecursively()
+                backup.renameTo(target)
+            }
             mapOf("ok" to false, "code" to e.javaClass.simpleName)
         }
     }
