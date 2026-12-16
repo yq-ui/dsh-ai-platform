@@ -287,7 +287,7 @@ class LinuxSessionManager(private val context: Context) {
      * PRoot 带 --kill-on-exit，同步 runCommand 一结束就会清掉它的所有 tracee，所以后台桌面必须
      * 用这里的常驻进程：命令里最后 `wait`，进程随桌面一起活着；stop 时先 pkill 再销毁进程。
      */
-    fun spawnDetached(id: String, command: String): Map<String, Any?> {
+    fun spawnDetached(id: String, command: String, logFile: File? = null): Map<String, Any?> {
         val session = sessions[id] ?: return mapOf("ok" to false, "code" to "unknown_session")
         if (command.isEmpty() || command.length > 8192) return mapOf("ok" to false, "code" to "bad_command")
         if (session.mode != "proot") return mapOf("ok" to false, "code" to "unsupported_mode")
@@ -295,9 +295,14 @@ class LinuxSessionManager(private val context: Context) {
             keepers.remove(id)?.destroyForcibly()
             val process = startProot(session.rootfs, command)
             keepers[id] = process
-            // 排空输出，避免客人进程写满管道阻塞；退出后清掉登记。
-            val t1 = Thread { runCatching { process.inputStream.bufferedReader().forEachLine { } } }
-            val t2 = Thread { runCatching { process.errorStream.bufferedReader().forEachLine { } } }
+            // 排空输出，避免客人进程写满管道阻塞；退出后清掉登记。logFile 用于保留 proot 自身诊断。
+            val sink: (String) -> Unit = { line ->
+                if (logFile != null) synchronized(logFile) {
+                    runCatching { logFile.appendText(line + "\n") }
+                }
+            }
+            val t1 = Thread { runCatching { process.inputStream.bufferedReader().forEachLine { line -> sink(line) } } }
+            val t2 = Thread { runCatching { process.errorStream.bufferedReader().forEachLine { line -> sink(line) } } }
             t1.isDaemon = true; t2.isDaemon = true; t1.start(); t2.start()
             Thread {
                 runCatching { process.waitFor() }

@@ -69,11 +69,31 @@ class LinuxDesktopManager(private val sessions: LinuxSessionManager) {
         fi
     """.trimIndent()
 
-    /** PRoot 常驻：最后 wait，桌面活着进程就活着；PRoot 的 --kill-on-exit 负责收尾。 */
-    private val keeperCommand = "$startPrelude\n( $readyWatcher ) &\nwait\n"
+    // 关键：脚本必须落到客体 /tmp 文件再执行，不能把正文内联进 /bin/sh -c。
+    // 内联时 proot 主进程与客体内 shell 的 argv 会包含整段脚本（其中有 nohup Xvfb :0、
+    // startxfce4 等字样），脚本第一行的 pkill -f 就会把承载自己的 shell / proot 杀掉，
+    // 表现就是设备上 desktop_start_timeout（marker 永远不出现、日志为空）。
+    private val desktopScript = """
+        #!/bin/sh
+        $startPrelude
+        if [ "${'$'}1" = "wait" ]; then
+          ( $readyWatcher ) &
+          wait
+        else
+          $readyWatcher
+        fi
+    """.trimIndent() + "\n"
 
-    /** chroot 会话：后台子进程会被 init 收养，命令本身不需要 wait。 */
-    private val startCommand = "$startPrelude\n$readyWatcher\n"
+    private fun writeDesktopScript(rootfs: String): File? {
+        return try {
+            val file = File(File(rootfs), "tmp/dsh-desktop.sh")
+            file.parentFile?.mkdirs()
+            file.writeText(desktopScript)
+            file
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     private val stopCommand = """
         pkill -f '[s]tartxfce4' 2>/dev/null || true
@@ -111,8 +131,11 @@ class LinuxDesktopManager(private val sessions: LinuxSessionManager) {
 
     private fun logTail(rootfs: String): String {
         return try {
-            val files = listOf(File(rootfs, "tmp/xfce.log"), File(rootfs, "tmp/xvfb.log"))
-            val text = files.joinToString("\n") { f -> if (f.isFile) f.readText() else "" }.trim()
+            val files = listOf("tmp/dsh-desktop.out", "tmp/dsh-desktop.log", "tmp/xfce.log", "tmp/xvfb.log")
+            val text = files.mapNotNull { rel ->
+                val f = File(rootfs, rel)
+                if (f.isFile) f.readText() else null
+            }.joinToString("\n").trim()
             if (text.length > 2000) text.takeLast(2000) else text
         } catch (_: Exception) {
             ""
@@ -132,12 +155,21 @@ class LinuxDesktopManager(private val sessions: LinuxSessionManager) {
         }
         val rootfs = sessions.rootfsOf(session) ?: return mapOf("ok" to false, "code" to "unknown_session")
         val mode = sessions.modeOf(session) ?: "proot"
+        val script = writeDesktopScript(rootfs)
+            ?: return mapOf("ok" to false, "code" to "desktop_script_failed")
+        if (script.length() > 8192L) return mapOf("ok" to false, "code" to "desktop_script_too_long")
         val marker = File(File(rootfs), "tmp/dsh-desktop-ready")
         marker.delete()
+        val prootLog = File(File(rootfs), "tmp/dsh-desktop.log")
+        prootLog.delete()
         val result = if (mode == "proot") {
-            sessions.spawnDetached(session, keeperCommand)
+            sessions.spawnDetached(
+                session,
+                "/bin/sh /tmp/dsh-desktop.sh wait > /tmp/dsh-desktop.out 2>&1",
+                prootLog,
+            )
         } else {
-            sessions.runCommand(session, startCommand, 75_000L)
+            sessions.runCommand(session, "/bin/sh /tmp/dsh-desktop.sh > /tmp/dsh-desktop.out 2>&1", 75_000L)
         }
         if (result["ok"] != true) {
             return mapOf(
