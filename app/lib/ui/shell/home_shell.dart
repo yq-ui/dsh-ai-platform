@@ -46,6 +46,7 @@ import '../tavern/tavern_intake.dart';
 import '../star/star_prompt_host.dart';
 import '../theme/theme.dart';
 import '../../custom_build.dart';
+import '../../linux/linux_state.dart';
 import '../update/update_launch_check.dart';
 import '../wallpaper/wallpaper_backdrop.dart';
 import '../web/dsh_web_launcher.dart';
@@ -118,6 +119,13 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
     _petSettings = ref.read(petOverlayChannelProvider).settingsRequests.listen((_) {
       if (mounted) unawaited(PetSettingsPage.open(context));
     });
+    // 自构版：应用启动后在后台预热 Linux 完整版（解压内置 rootfs 并起好会话），
+    // 用户进入工作台/桌面时无需再等解压。其他构建保持按需解压。
+    if (kCustomBuild && !kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(ref.read(linuxProvider.notifier).warmup());
+      });
+    }
   }
 
   @override

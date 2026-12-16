@@ -1,9 +1,13 @@
 package io.github.ccch1mneyyy.dsh_app.linux
 
 import android.content.Context
+import io.github.ccch1mneyyy.dsh_app.runtime.AssetSeekableInputStream
+import io.github.ccch1mneyyy.dsh_app.runtime.FileSeekableInputStream
+import io.github.ccch1mneyyy.dsh_app.runtime.ParallelXZInputStream
 import io.github.ccch1mneyyy.dsh_app.runtime.TarExtractor
 import java.io.File
 import java.io.FileInputStream
+import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -17,6 +21,10 @@ object Debian13Manifest {
         "etc/os-release", "var/lib/dpkg/status", "bin/bash", "usr/bin/apt-get",
         "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1",
     )
+    // 完整版必须带内置桌面组件；只有基础系统的旧安装会被视为未安装并自动升级。
+    val DESKTOP = listOf(
+        "usr/bin/xfce4-session", "usr/bin/Xvfb", "usr/bin/xdotool", "usr/bin/pgrep",
+    )
     const val LOADER = "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1"
 }
 
@@ -24,20 +32,17 @@ data class InstallResult(val ok: Boolean, val code: String, val rootfs: String? 
 
 /**
  * 分阶段安装：校验 → 解压到 staging → 验证 → 原子改名。
- * 不覆盖已有安装，不触碰现有的 files/runtime/rootfs。
+ * 不触碰现有的 files/runtime/rootfs；旧的基础版 files/linux/debian13 会作为升级对象备份后替换。
+ * xz 走 2 线程 ParallelXZInputStream（与引擎运行时的 rootfs 安装同一套），不再用单线程 XZInputStream。
  */
 class DebianInstaller(private val context: Context) {
     private val linuxRoot get() = File(context.filesDir, "linux")
     val targetDir get() = File(linuxRoot, "debian13")
     val rootfsDir get() = File(targetDir, "rootfs")
 
-    /** 完整版必须带内置桌面组件；只有基础系统的旧安装会被视为未安装并自动升级。 */
     fun installed(): Boolean =
         File(rootfsDir, "etc/os-release").isFile &&
-            File(rootfsDir, "usr/bin/xfce4-session").isFile &&
-            File(rootfsDir, "usr/bin/Xvfb").isFile &&
-            File(rootfsDir, "usr/bin/xdotool").isFile &&
-            File(rootfsDir, "usr/bin/pgrep").isFile
+            Debian13Manifest.DESKTOP.all { File(rootfsDir, it).isFile }
 
     fun status(): Map<String, Any?> = mapOf(
         "installed" to installed(),
@@ -46,6 +51,7 @@ class DebianInstaller(private val context: Context) {
         "codename" to if (installed()) Debian13Manifest.CODENAME else null,
     )
 
+    /** 从本地归档安装（手动兜底）。 */
     fun install(archive: File, onProgress: (Long, Long) -> Unit): InstallResult {
         if (installed()) return InstallResult(false, "already_installed")
         if (!archive.isFile) return InstallResult(false, "archive_missing")
@@ -54,36 +60,100 @@ class DebianInstaller(private val context: Context) {
         if (!digest.equals(Debian13Manifest.SHA256, ignoreCase = true)) {
             return InstallResult(false, "sha256_mismatch")
         }
-        val staging = File(linuxRoot, "debian13.staging.${UUID.randomUUID().toString().take(8)}")
+        val staging = newStaging()
         val root = File(staging, "rootfs")
         if (!root.mkdirs()) return InstallResult(false, "staging_failed")
         try {
-            FileInputStream(archive).use { input ->
-                TarExtractor(root, onProgress = { read -> onProgress(read, archive.length()) }).extract(input, archive.name)
+            onProgress(0, archive.length())
+            val progress: (Long) -> Unit = { read -> onProgress(read, archive.length()) }
+            if (archive.name.endsWith(".xz") && archive.length() > 0) {
+                val decoded = ParallelXZInputStream.open(
+                    { FileSeekableInputStream(RandomAccessFile(archive, "r")) }, progress,
+                )
+                TarExtractor(root, onProgress = progress).extractDecoded(decoded)
+            } else {
+                FileInputStream(archive).use { input ->
+                    TarExtractor(root, onProgress = progress).extract(input, archive.name)
+                }
             }
-            val missing = Debian13Manifest.REQUIRED.filter { !File(root, it).isFile }
-            if (missing.isNotEmpty()) return InstallResult(false, "missing:${missing.joinToString(",")}")
-            if (!isDebian13(root)) return InstallResult(false, "not_debian_13")
-            if (!isAarch64Loader(File(root, Debian13Manifest.LOADER))) return InstallResult(false, "loader_not_aarch64")
-            // 旧版本 rootfs（例如未预装桌面的 85MB 基础版）在这里作为升级对象：
-            // 先改名为备份，新 rootfs 激活成功再删除，失败则换回旧目录。
-            var backup: File? = null
-            if (targetDir.exists()) {
-                val old = File(linuxRoot, "debian13.old.${UUID.randomUUID().toString().take(8)}")
-                if (!targetDir.renameTo(old)) return InstallResult(false, "activate_failed")
-                backup = old
-            }
-            if (!staging.renameTo(targetDir)) {
-                if (backup != null && !targetDir.exists()) backup.renameTo(targetDir)
-                return InstallResult(false, "activate_failed")
-            }
-            backup?.deleteRecursively()
-            return InstallResult(true, "ok", rootfsDir.absolutePath)
+            return activate(staging, root)
         } catch (e: Exception) {
             return InstallResult(false, e.javaClass.simpleName)
         } finally {
             if (staging.exists() && staging != targetDir) staging.deleteRecursively()
         }
+    }
+
+    /** 直接从 APK 资产解压内置 rootfs：不复制 242MB 到 cache，xz 多线程解压。 */
+    fun installBundled(assetPath: String, onProgress: (Long, Long) -> Unit): InstallResult {
+        if (installed()) return InstallResult(false, "already_installed")
+        val size = try {
+            context.assets.openFd(assetPath).use { it.length }
+        } catch (e: Exception) {
+            return InstallResult(false, "asset_missing")
+        }
+        if (size != Debian13Manifest.BYTES) return InstallResult(false, "size_mismatch")
+        onProgress(0, size)
+        val digest = try {
+            val md = MessageDigest.getInstance("SHA-256")
+            context.assets.open(assetPath).use { input ->
+                val buffer = ByteArray(1 shl 16)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n <= 0) break
+                    md.update(buffer, 0, n)
+                }
+            }
+            md.digest().joinToString("") { "%02x".format(it) }
+        } catch (e: Exception) {
+            return InstallResult(false, "hash_read_failed")
+        }
+        if (!digest.equals(Debian13Manifest.SHA256, ignoreCase = true)) return InstallResult(false, "sha256_mismatch")
+        val staging = newStaging()
+        val root = File(staging, "rootfs")
+        if (!root.mkdirs()) return InstallResult(false, "staging_failed")
+        try {
+            onProgress(0, size)
+            val progress: (Long) -> Unit = { read -> onProgress(read, size) }
+            if (assetPath.endsWith(".xz")) {
+                val decoded = ParallelXZInputStream.open(
+                    { AssetSeekableInputStream(context.assets.openFd(assetPath)) }, progress,
+                )
+                TarExtractor(root, onProgress = progress).extractDecoded(decoded)
+            } else {
+                context.assets.open(assetPath).use { input ->
+                    TarExtractor(root, onProgress = progress).extract(input, assetPath)
+                }
+            }
+            return activate(staging, root)
+        } catch (e: Exception) {
+            return InstallResult(false, e.javaClass.simpleName)
+        } finally {
+            if (staging.exists() && staging != targetDir) staging.deleteRecursively()
+        }
+    }
+
+    private fun newStaging(): File = File(linuxRoot, "debian13.staging.${UUID.randomUUID().toString().take(8)}")
+
+    /** 校验已解压的 staging，并原子替换目标目录（旧安装先改名备份，成功后删除）。 */
+    private fun activate(staging: File, root: File): InstallResult {
+        val missing = Debian13Manifest.REQUIRED.filter { !File(root, it).isFile }
+        if (missing.isNotEmpty()) return InstallResult(false, "missing:${missing.joinToString(",")}")
+        if (!isDebian13(root)) return InstallResult(false, "not_debian_13")
+        if (!isAarch64Loader(File(root, Debian13Manifest.LOADER))) return InstallResult(false, "loader_not_aarch64")
+        if (Debian13Manifest.DESKTOP.any { !File(root, it).isFile }) return InstallResult(false, "desktop_missing")
+        var backup: File? = null
+        if (targetDir.exists()) {
+            val old = File(linuxRoot, "debian13.old.${UUID.randomUUID().toString().take(8)}")
+            if (!targetDir.renameTo(old)) return InstallResult(false, "activate_failed")
+            backup = old
+        }
+        if (!staging.renameTo(targetDir)) {
+            if (backup != null && !targetDir.exists()) backup.renameTo(targetDir)
+            return InstallResult(false, "activate_failed")
+        }
+        backup?.deleteRecursively()
+        return InstallResult(true, "ok", rootfsDir.absolutePath)
     }
 
     private fun isDebian13(root: File): Boolean {

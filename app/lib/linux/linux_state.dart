@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'linux_bridge.dart';
@@ -73,6 +75,25 @@ class LinuxController extends Notifier<LinuxView> {
 
   @override
   LinuxView build() => const LinuxView();
+
+  /// 应用启动后静默预热：确保内置完整版 rootfs 已解压并且会话已起好，
+  /// 进入 Linux 页面时不再等解压。失败不打断首页，进入页面时会重试并显示原因。
+  Future<void> warmup() async {
+    if (state.session != null && state.activeFull) return;
+    final pending = _startingFull;
+    if (pending != null) {
+      await pending;
+      return;
+    }
+    try {
+      if (state.session == null) await loadInfo();
+      if (state.session != null && state.activeFull) return;
+      await startFull();
+      if (state.session != null) unawaited(loadCapabilities());
+    } catch (_) {
+      // 预热失败留给页面上的自动准备重试并展示。
+    }
+  }
 
   /// 快速读取 rootfs 状态与会话（不探测 root，不阻塞界面）。
   Future<void> loadInfo() async {

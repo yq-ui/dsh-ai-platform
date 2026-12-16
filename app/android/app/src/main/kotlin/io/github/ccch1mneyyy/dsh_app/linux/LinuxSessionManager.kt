@@ -170,20 +170,14 @@ class LinuxSessionManager(private val context: Context) {
         if (installer.installed()) return mapOf("ok" to true, "code" to "already_installed")
         synchronized(installLock) {
             if (installer.installed()) return mapOf("ok" to true, "code" to "already_installed")
-            val staged = File(context.cacheDir, "debian13-bundled.tar.xz")
             return try {
-                context.assets.open("linux/debian_13_rootfs.tar.xz").use { input ->
-                    staged.outputStream().use { output -> input.copyTo(output, 1 shl 16) }
-                }
-                val r = installer.install(staged) { read, total ->
+                val r = installer.installBundled("linux/debian_13_rootfs.tar.xz") { read, total ->
                     installRead = read
                     installTotal = total
                 }
                 if (r.ok) mapOf("ok" to true, "code" to "ok") else mapOf("ok" to false, "code" to r.code)
             } catch (e: Exception) {
                 mapOf("ok" to false, "code" to e.javaClass.simpleName)
-            } finally {
-                staged.delete()
             }
         }
     }

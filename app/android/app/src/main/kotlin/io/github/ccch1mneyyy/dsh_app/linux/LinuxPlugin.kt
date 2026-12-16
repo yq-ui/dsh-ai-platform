@@ -173,13 +173,9 @@ class LinuxPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel
                         if (installer.installed()) {
                             mapOf("ok" to true, "code" to "already_installed", "rootfs" to installer.rootfsDir.absolutePath)
                         } else {
-                            val staged = File(appContext.cacheDir, "debian13-bundled.tar.xz")
                             try {
-                                // APK 里内置的归档先落到缓存，再走与外部归档相同的校验、解压、原子改名流程。
-                                appContext.assets.open("linux/debian_13_rootfs.tar.xz").use { input ->
-                                    staged.outputStream().use { output -> input.copyTo(output, 1 shl 16) }
-                                }
-                                val r = installer.install(staged) { read, total ->
+                                // 直接从 APK 资产并行二次解压，不再先复制到 cache。
+                                val r = installer.installBundled("linux/debian_13_rootfs.tar.xz") { read, total ->
                                     manager.installRead = read
                                     manager.installTotal = total
                                     main.post { sink?.success(mapOf("event" to "installProgress", "read" to read, "total" to total)) }
@@ -187,8 +183,6 @@ class LinuxPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel
                                 mapOf("ok" to r.ok, "code" to r.code, "rootfs" to r.rootfs)
                             } catch (e: Exception) {
                                 mapOf("ok" to false, "code" to e.javaClass.simpleName)
-                            } finally {
-                                staged.delete()
                             }
                         }
                     }

@@ -37,8 +37,10 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
   /// 进入页面即自动准备好完整版会话与 XFCE，不用再点“一键进入桌面”；
   /// 桌面组件已随完整版 rootfs 内置，正常路径不需要联网安装。
   Future<void> _autoEnter() async {
-    await ref.read(linuxProvider.notifier).loadInfo();
-    if (!mounted) return;
+    if (!ref.read(linuxProvider).installing) {
+      await ref.read(linuxProvider.notifier).loadInfo();
+      if (!mounted) return;
+    }
     await _start();
   }
 
@@ -50,9 +52,28 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
       _busy = true;
       _status = '正在准备完整版 Debian 13…';
     });
+    // 解压期间同步显示百分比（首页预热进度也能看到）。
+    var progressActive = true;
+    final progress = Timer.periodic(const Duration(milliseconds: 600), (_) async {
+      try {
+        final p = await ref.read(linuxBridgeProvider).installProgress();
+        final read = p['read'];
+        final total = p['total'];
+        if (progressActive && mounted && read is num && total is num && total > 0) {
+          final pct = (read * 100 / total).round();
+          if (pct > 0 && pct < 100) {
+            setState(() => _status = '正在解压内置 Debian 13… $pct%');
+          }
+        }
+      } catch (_) {
+        // 进度仅用于显示。
+      }
+    });
     try {
       final controller = ref.read(linuxProvider.notifier);
       final ok = await controller.ensureFull();
+      progressActive = false;
+      progress.cancel();
       if (!mounted) return;
       if (!ok) {
         final err = ref.read(linuxProvider).error ?? '完整版系统没有就绪';
@@ -111,6 +132,8 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
     } catch (e) {
       if (mounted) setState(() => _status = '启动失败：$e');
     } finally {
+      progressActive = false;
+      progress.cancel();
       if (mounted) setState(() => _busy = false);
     }
   }

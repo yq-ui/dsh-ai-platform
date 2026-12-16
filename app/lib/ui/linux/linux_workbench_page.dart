@@ -41,12 +41,16 @@ class _LinuxWorkbenchPageState extends ConsumerState<LinuxWorkbenchPage> {
   /// 不再要求用户点按钮；root 能力探测放到后台，不挡住启动。失败原因留在 error 里。
   Future<void> _autoPrepare() async {
     final controller = ref.read(linuxProvider.notifier);
-    await controller.loadInfo();
-    if (!mounted) return;
-    final v = ref.read(linuxProvider);
-    if (v.session == null) {
-      await _startFull();
+    if (ref.read(linuxProvider).installing) {
+      // 首页预热/其他页面已经启动：等待同一个 Future，同时把解压百分比显示出来。
+      await _withProgress(() => controller.ensureFull());
+    } else {
+      await controller.loadInfo();
       if (!mounted) return;
+      if (ref.read(linuxProvider).session == null) {
+        await _startFull();
+        if (!mounted) return;
+      }
     }
     unawaited(controller.loadCapabilities());
   }
@@ -127,6 +131,7 @@ class _LinuxWorkbenchPageState extends ConsumerState<LinuxWorkbenchPage> {
     final controller = ref.read(linuxProvider.notifier);
     final caps = view.capabilities;
     final active = view.session != null;
+    final preparing = view.installing && !active;
     final scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
@@ -169,7 +174,9 @@ class _LinuxWorkbenchPageState extends ConsumerState<LinuxWorkbenchPage> {
                         height: 10,
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          color: active ? Colors.green : scheme.outline,
+                          color: active
+                              ? Colors.green
+                              : (preparing ? Colors.orange : scheme.outline),
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -179,7 +186,7 @@ class _LinuxWorkbenchPageState extends ConsumerState<LinuxWorkbenchPage> {
                               ? (view.activeFull
                                     ? '完整版 · Debian 13'
                                     : '原生版 · Ubuntu 24.04')
-                              : '未启动',
+                              : (preparing ? '正在准备完整版 Debian 13…' : '未启动'),
                           style: Theme.of(context).textTheme.titleMedium
                               ?.copyWith(fontWeight: FontWeight.w600),
                         ),
@@ -190,7 +197,9 @@ class _LinuxWorkbenchPageState extends ConsumerState<LinuxWorkbenchPage> {
                   Text(
                     active
                         ? '运行中（${view.activeMode.isEmpty ? 'proot' : view.activeMode}）· 完整版标识：${view.activeFull ? '是' : '否'}'
-                        : '点下面的「一键启动完整版 Linux」，会自己解压内置的 Debian 13 并起会话，不用你装、不用选路径。',
+                        : (preparing
+                              ? '正在后台自动准备：解压内置 rootfs 并启动会话，完成后直接可用，无需任何点击。'
+                              : '进入此页面会自动准备并启动完整版 Linux；首次会解压内置 rootfs，完成后直接可用。'),
                   ),
                   if (view.activeOs.isNotEmpty) ...[
                     const SizedBox(height: 4),
@@ -211,14 +220,18 @@ class _LinuxWorkbenchPageState extends ConsumerState<LinuxWorkbenchPage> {
             ),
           ),
           FilledButton.icon(
-            onPressed: view.busy ? null : () => unawaited(_startFull()),
+            onPressed: view.busy || (active && view.activeFull)
+                ? null
+                : () => unawaited(_startFull()),
             icon: const Icon(AppIcons.terminal),
             label: Padding(
               padding: const EdgeInsets.symmetric(vertical: 10),
               child: Text(
-                view.busy && view.installing
-                    ? '正在准备完整版…'
-                    : '一键启动完整版 Linux（Debian 13）',
+                active && view.activeFull
+                    ? '完整版 Linux 已就绪'
+                    : (view.busy && view.installing
+                          ? '正在准备完整版…'
+                          : '一键启动完整版 Linux（Debian 13）'),
               ),
             ),
           ),
