@@ -772,7 +772,7 @@ jobs:
         working-directory: app
         run: |
           flutter pub get
-          flutter test --update-goldens test/settings test/star test/landscape/landscape_golden_test.dart test/whale_island/whale_island_golden_test.dart
+          flutter test --update-goldens test/settings test/star test/shell/shell_golden_test.dart test/landscape/landscape_golden_test.dart test/whale_island/whale_island_golden_test.dart
       - name: bundle changed goldens
         run: |
           git diff --name-only -- 'app/test/**/goldens/*.png' > /tmp/goldens.list
