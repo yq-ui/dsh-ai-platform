@@ -135,14 +135,16 @@ jobs:
           open(path, 'w').write(body)
           print('wrote', path, len(body), 'bytes')
           PYGRADLE
-      - name: build side debug arm64
+      - name: build side release arm64
         working-directory: app
         env:
           DSH_SIDE_BUILD: '1'
           GRADLE_OPTS: >-
             -Dorg.gradle.internal.repository.max.retries=8
             -Dorg.gradle.internal.repository.initial.backoff=500
-        run: flutter build apk --debug --flavor arm64 -t lib/main.dart --dart-define=DSH_CUSTOM_BUILD=true
+        # 发布版用 Flutter release(AOT) 构建：debug/JIT 版本在手机上明显掉帧。
+        # 签名仍走 app/android/key.properties 里的固定 ci/debug.keystore，包名 .test 不变。
+        run: flutter build apk --release --flavor arm64 -t lib/main.dart --dart-define=DSH_CUSTOM_BUILD=true
       - uses: actions/upload-artifact@v4
         with:
           name: dsh-go-side-debug-arm64

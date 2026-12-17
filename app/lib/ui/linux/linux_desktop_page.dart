@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../linux/linux_bridge.dart';
 import '../../linux/linux_packages.dart';
 import '../../linux/linux_state.dart';
 
@@ -25,6 +26,7 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
   int _frameFails = 0;
   String _status = '';
   final _text = TextEditingController();
+  String? _captureSession;
 
   @override
   void initState() {
@@ -118,6 +120,18 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
       }
       if (!mounted) return;
       if (r['ok'] == true || r['code'] == 'already_running') {
+        // 页面在的时候才开常驻抓帧循环；离开页面 dispose 时停掉，不在后台空转。
+        try {
+          await bridge.desktopAction('startCapture', session.id);
+          if (!mounted) {
+            unawaited(bridge.desktopAction('stopCapture', session.id));
+            return;
+          }
+          _captureSession = session.id;
+        } catch (_) {
+          // 抓帧循环起不来时 frame() 还有单次抓帧兜底，不影响桌面启动。
+        }
+        if (!mounted) return;
         _startPolling();
         setState(() => _status = '桌面已启动');
       } else {
@@ -170,6 +184,7 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
     setState(() => _busy = true);
     try {
       await ref.read(linuxBridgeProvider).desktopAction('stop', session.id);
+      _captureSession = null;
       _timer?.cancel();
       _timer = null;
       if (mounted) {
@@ -186,7 +201,7 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
   void _startPolling() {
     _timer?.cancel();
     _frameFails = 0;
-    _timer = Timer.periodic(const Duration(milliseconds: 400), (_) async {
+    _timer = Timer.periodic(const Duration(milliseconds: 300), (_) async {
       if (_polling) return;
       final session = ref.read(linuxProvider).session;
       if (session == null) return;
@@ -225,6 +240,12 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
   @override
   void dispose() {
     _timer?.cancel();
+    final sid = _captureSession;
+    _captureSession = null;
+    if (sid != null) {
+      // 停止常驻抓帧 PRoot；桌面本身保持运行，下次进页面 startCapture 再恢复。
+      unawaited(LinuxBridge().desktopAction('stopCapture', sid));
+    }
     _text.dispose();
     super.dispose();
   }

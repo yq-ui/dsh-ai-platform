@@ -40,7 +40,7 @@ class LinuxDesktopManager(private val sessions: LinuxSessionManager) {
         export XDG_RUNTIME_DIR=/run/user/0
         mkdir -p /run/user/0 /tmp/.X11-unix
         chmod 700 /run/user/0 2>/dev/null || true
-        rm -f /tmp/dsh-desktop-ready /tmp/xfce.log /tmp/xvfb.log
+        rm -f /tmp/dsh-desktop-ready /tmp/xfce.log /tmp/xvfb.log /tmp/dsh-frame.jpg /tmp/.dsh-frame-next.jpg
         pkill -f '[s]tartxfce4' 2>/dev/null || true
         pkill -f '[x]fce4-session' 2>/dev/null || true
         pkill -f '[x]fwm4' 2>/dev/null || true
@@ -102,7 +102,7 @@ class LinuxDesktopManager(private val sessions: LinuxSessionManager) {
         pkill -f '[x]fwm4' 2>/dev/null || true
         pkill -f '[x]fce4-panel' 2>/dev/null || true
         pkill -f '[X]vfb :0' 2>/dev/null || true
-        rm -f /tmp/dsh-desktop-ready
+        rm -f /tmp/dsh-desktop-ready /tmp/dsh-frame.jpg /tmp/.dsh-frame-next.jpg
         true
     """.trimIndent()
 
@@ -156,6 +156,7 @@ class LinuxDesktopManager(private val sessions: LinuxSessionManager) {
         }
         val rootfs = sessions.rootfsOf(session) ?: return mapOf("ok" to false, "code" to "unknown_session")
         val mode = sessions.modeOf(session) ?: "proot"
+        sessions.stopCapture(session)
         val script = writeDesktopScript(rootfs)
             ?: return mapOf("ok" to false, "code" to "desktop_script_failed")
         if (script.length() > 8192L) return mapOf("ok" to false, "code" to "desktop_script_too_long")
@@ -207,6 +208,33 @@ class LinuxDesktopManager(private val sessions: LinuxSessionManager) {
         return mapOf("ok" to true, "code" to "ok", "mode" to mode, "capture" to (p["capture"] ?: ""))
     }
 
+    /**
+     * 启动常驻抓帧循环（仅 PRoot）：一个 proot 里循环 magick import，把最新帧原子写到
+     * /tmp/dsh-frame.jpg。页面在的时候才运行，宿主 frame() 读文件即可，不再每帧启一次 PRoot+magick。
+     */
+    fun startCapture(session: String): Map<String, Any?> {
+        val rootfs = sessions.rootfsOf(session) ?: return mapOf("ok" to false, "code" to "unknown_session")
+        if (sessions.modeOf(session) != "proot") return mapOf("ok" to false, "code" to "unsupported_mode")
+        val capture = captures[session] ?: (probe(session)["capture"] as? String)
+        if (capture.isNullOrEmpty()) return mapOf("ok" to false, "code" to "desktop_packages_missing")
+        val cmd = captureExpression(capture)
+        val script = File(File(rootfs), "tmp/dsh-capture.sh")
+        val body = "#!/bin/sh\nexport DISPLAY=:0\nwhile :; do\n" +
+            "  $cmd -window root -resize 960x540 -quality 60 /tmp/.dsh-frame-next.jpg 2>/dev/null && mv -f /tmp/.dsh-frame-next.jpg /tmp/dsh-frame.jpg\n" +
+            "  sleep 0.25\ndone\n"
+        return try {
+            script.parentFile?.mkdirs()
+            script.writeText(body)
+            sessions.spawnCapture(session, "/bin/sh /tmp/dsh-capture.sh")
+        } catch (e: Exception) {
+            mapOf("ok" to false, "code" to e.javaClass.simpleName)
+        }
+    }
+
+    fun stopCapture(session: String) {
+        sessions.stopCapture(session)
+    }
+
     fun stop(session: String): Map<String, Any?> {
         sessions.runCommand(session, stopCommand, 12_000L)
         sessions.stopDetached(session)
@@ -233,15 +261,21 @@ class LinuxDesktopManager(private val sessions: LinuxSessionManager) {
 
     /** 截取一帧（JPEG 字节）。宿主直接读客体 rootfs 内的文件，避免 base64 传输。 */
     fun frame(session: String, rootfs: String): Map<String, Any?> {
+        val file = File(File(rootfs), "tmp/dsh-frame.jpg")
+        // 常驻抓帧循环写出的最新帧：5 秒内的文件直接读，零 Proot 启动开销。
+        if (file.isFile && System.currentTimeMillis() - file.lastModified() < 5_000L) {
+            val bytes = runCatching { file.readBytes() }.getOrNull()
+            if (bytes != null) return mapOf("ok" to true, "bytes" to bytes)
+        }
         var capture = captures[session]
         if (capture.isNullOrEmpty()) {
             capture = probe(session)["capture"] as? String
             if (capture.isNullOrEmpty()) return mapOf("ok" to false, "code" to "desktop_packages_missing")
         }
-        val command = "export DISPLAY=:0; ${captureExpression(capture)} -window root -quality 70 /tmp/dsh-frame.jpg 2>/tmp/dsh-frame.err && echo DSH_FRAME_OK"
+        // 兜底（chroot / 抓帧循环未启动）：单次抓帧。
+        val command = "export DISPLAY=:0; ${captureExpression(capture)} -window root -resize 960x540 -quality 60 /tmp/dsh-frame.jpg 2>/tmp/dsh-frame.err && echo DSH_FRAME_OK"
         val result = sessions.runCommand(session, command, 12_000L)
         if (result["ok"] != true) return mapOf("ok" to false, "code" to (result["code"] ?: "capture_failed"), "stderr" to result["stderr"])
-        val file = File(File(rootfs), "tmp/dsh-frame.jpg")
         if (!file.isFile) return mapOf("ok" to false, "code" to "frame_missing")
         return mapOf("ok" to true, "bytes" to file.readBytes())
     }

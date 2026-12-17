@@ -156,6 +156,11 @@ class LinuxPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel
                     }
                     "desktopStart" -> desktop.start(call.argument<String>("session") ?: "")
                     "desktopStop" -> desktop.stop(call.argument<String>("session") ?: "")
+                    "desktopStartCapture" -> desktop.startCapture(call.argument<String>("session") ?: "")
+                    "desktopStopCapture" -> {
+                        desktop.stopCapture(call.argument<String>("session") ?: "")
+                        mapOf("ok" to true)
+                    }
                     "desktopStatus" -> desktop.status(call.argument<String>("session") ?: "")
                     "desktopFrame" -> {
                         val sid = call.argument<String>("session") ?: ""

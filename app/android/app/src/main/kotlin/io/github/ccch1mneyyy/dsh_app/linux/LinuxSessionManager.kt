@@ -225,6 +225,8 @@ class LinuxSessionManager(private val context: Context) {
     }
 
     private val keepers = ConcurrentHashMap<String, Process>()
+    // 桌面画面轮询用常驻抓帧进程；和桌面 keeper 分开管理，页面离开/停止时单独销毁。
+    private val captureKeepers = ConcurrentHashMap<String, Process>()
 
     fun modeOf(id: String): String? = sessions[id]?.mode
 
@@ -320,6 +322,33 @@ class LinuxSessionManager(private val context: Context) {
 
     fun stopDetached(id: String) {
         keepers.remove(id)?.let { runCatching { it.destroyForcibly() } }
+        stopCapture(id)
+    }
+
+    /** 常驻抓帧 PRoot 进程：循环写最新 JPEG，宿主 frame() 直接读文件，避免每帧重启 PRoot。 */
+    fun spawnCapture(id: String, command: String): Map<String, Any?> {
+        val session = sessions[id] ?: return mapOf("ok" to false, "code" to "unknown_session")
+        if (command.isEmpty() || command.length > 8192) return mapOf("ok" to false, "code" to "bad_command")
+        if (session.mode != "proot") return mapOf("ok" to false, "code" to "unsupported_mode")
+        return try {
+            captureKeepers.remove(id)?.destroyForcibly()
+            val process = startProot(session.rootfs, command)
+            captureKeepers[id] = process
+            val t1 = Thread { runCatching { process.inputStream.bufferedReader().forEachLine { } } }
+            val t2 = Thread { runCatching { process.errorStream.bufferedReader().forEachLine { } } }
+            t1.isDaemon = true; t2.isDaemon = true; t1.start(); t2.start()
+            Thread {
+                runCatching { process.waitFor() }
+                captureKeepers.remove(id, process)
+            }.apply { isDaemon = true }.start()
+            mapOf("ok" to true)
+        } catch (e: Exception) {
+            mapOf("ok" to false, "code" to e.javaClass.simpleName)
+        }
+    }
+
+    fun stopCapture(id: String) {
+        captureKeepers.remove(id)?.let { runCatching { it.destroyForcibly() } }
     }
 
     /** 常驻 PRoot 进程是否还活着；桌面启动用它尽早发现 keeper 异常退出。 */
@@ -328,6 +357,8 @@ class LinuxSessionManager(private val context: Context) {
     fun close() {
         keepers.values.forEach { runCatching { it.destroyForcibly() } }
         keepers.clear()
+        captureKeepers.values.forEach { runCatching { it.destroyForcibly() } }
+        captureKeepers.clear()
         helper.close()
         sessions.clear()
     }
