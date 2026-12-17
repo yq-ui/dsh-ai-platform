@@ -158,7 +158,7 @@ TraceMapModel buildTraceMapModel(ChatState state) {
             meta: _modelMeta(item, span),
             time: span?.start ?? item.time,
             duration: span?.duration,
-            tokens: span?.usage?.total,
+            tokens: _usageTotal(span),
           ),
         );
         lastId = id;
@@ -283,6 +283,12 @@ TraceSpan? _modelSpan(TurnTrace? turn, AssistantChatItem item) {
   return null;
 }
 
+int? _usageTotal(TraceSpan? span) {
+  final usage = span?.usage;
+  if (usage == null) return null;
+  return usage.totalTokens ?? usage.inputTokens + usage.outputTokens;
+}
+
 String _modelMeta(AssistantChatItem item, TraceSpan? span) {
   final model = item.model ?? span?.model;
   if (model != null && model.trim().isNotEmpty) return model.trim();
@@ -354,7 +360,7 @@ TraceMapLayout layoutTraceMap(TraceMapModel model) {
   var maxDepth = 0;
 
   double place(String id, int depth) {
-    if (!visited.add(id)) return rows[id] ?? 0;
+    if (!visited.add(id)) return rows[id] ?? 0.0;
     depths[id] = depth;
     if (depth > maxDepth) maxDepth = depth;
     final kids = children[id] ?? const <String>[];
@@ -362,7 +368,7 @@ TraceMapLayout layoutTraceMap(TraceMapModel model) {
     for (final kid in kids) {
       if (byId.containsKey(kid)) childRows.add(place(kid, depth + 1));
     }
-    final row = childRows.isNotEmpty ? (childRows.first + childRows.last) / 2 : nextRow++;
+    final row = childRows.isNotEmpty ? (childRows.first + childRows.last) / 2 : nextRow++.toDouble();
     rows[id] = row;
     return row;
   }
@@ -379,7 +385,7 @@ TraceMapLayout layoutTraceMap(TraceMapModel model) {
       TracePositionedNode(
         node: node,
         x: kTraceMapPadding + depth * (kTraceNodeWidth + kTraceHGap),
-        y: kTraceMapPadding + (rows[node.id] ?? 0) * (kTraceNodeHeight + kTraceVGap),
+        y: kTraceMapPadding + (rows[node.id] ?? 0.0) * (kTraceNodeHeight + kTraceVGap),
         depth: depth,
       ),
     );
