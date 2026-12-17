@@ -72,6 +72,12 @@ async function copySkills(home, bundleRoot, contentVersion) {
   if (!existsSync(srcRoot)) return 0;
   const dstRoot = join(home, 'skills');
   await mkdir(dstRoot, { recursive: true });
+  // 快路径：同一份内置素材已经复制过时不再逐目录 lstat/readFile（388 个技能在
+  // PRoot 下每次启动都要做几百次路径陷阱）。素材版本变化会自动全量校验。
+  const versionMarker = join(dstRoot, '.dsh-bundled-content');
+  try {
+    if ((await readFile(versionMarker, 'utf8')).trim() === contentVersion) return 0;
+  } catch {}
   // 标记里带上素材版本：同一版本每次启动不再重拷全部技能（388 个目录很慢）。
   const markerText = `由 dsh-ai-platform 内置（${contentVersion}）；修改可能被新版本覆盖\n`;
   let copied = 0;
@@ -96,6 +102,7 @@ async function copySkills(home, bundleRoot, contentVersion) {
     await writeFile(marker, markerText);
     copied += 1;
   }
+  try { await writeFile(versionMarker, contentVersion + '\n'); } catch {}
   return copied;
 }
 
@@ -126,6 +133,33 @@ const KNOWN_BAD = new Map([
   ['dsh-ops', 'cordis 0.3 下读取 ctx.root 需要 inject，加载期抛错'],
 ]);
 
+// 用户在插件列表中明确划掉、不再内置的插件。旧安装的 profile 仍可能指向它们，
+// 启动时需要从 bundles / dependencies 中剔除，避免加载已删除的目录。
+const REMOVED_PLUGINS = new Set([
+  'dsh-transcript-import',
+  'dsh-wechat-claw',
+  'local-ai-group',
+  'local-bot-team',
+  'local-hubcodex-balance',
+  'local-team-prompt',
+  '@cocofhu/anime-find',
+  'ds-bot',
+  'dsh-ops',
+]);
+
+async function unlinkBundledLink(dest, bundleRoot) {
+  try {
+    const st = await lstat(dest);
+    if (!st.isSymbolicLink()) return false;
+    const target = await readlink(dest);
+    if (!target.startsWith(bundleRoot)) return false;
+    await unlink(dest);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function registerPlugins(profileDir, bundleRoot, manifest, knownBad = KNOWN_BAD) {
   const modules = join(profileDir, 'node_modules');
   await mkdir(modules, { recursive: true });
@@ -142,6 +176,12 @@ async function registerPlugins(profileDir, bundleRoot, manifest, knownBad = KNOW
   const disabledFile = join(profileDir, DISABLED_FILE);
   const disabled = await readJson(disabledFile, null);
   const bad = new Map(knownBad);
+  for (const name of manifest.removed ?? []) {
+    if (!bad.has(name)) bad.set(name, '已在构建时按要求移除');
+  }
+  for (const name of REMOVED_PLUGINS) {
+    if (!bad.has(name)) bad.set(name, '已在构建时按要求移除');
+  }
   for (const [name, reason] of Object.entries(disabled?.bad ?? {})) {
     if (!bad.has(name)) bad.set(name, String(reason));
   }
@@ -151,9 +191,16 @@ async function registerPlugins(profileDir, bundleRoot, manifest, knownBad = KNOW
     removed.push(name);
     return false;
   });
+  for (const name of bad.keys()) {
+    if (Object.hasOwn(pkg.dependencies, name)) delete pkg.dependencies[name];
+  }
+  for (const name of bad.keys()) {
+    await unlinkBundledLink(join(modules, name), bundleRoot);
+  }
 
   const registered = [];
   const register = async (entry, asBundle) => {
+    if (bad.has(entry.name)) return;
     const target = join(bundleRoot, 'node_modules', entry.name);
     if (!existsSync(target)) return;
     await linkOrKeep(join(modules, entry.name), target);

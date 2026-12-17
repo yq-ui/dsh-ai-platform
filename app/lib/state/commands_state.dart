@@ -8,6 +8,7 @@ import 'android_features.dart';
 import 'connection_state.dart';
 import 'features_state.dart';
 import 'hosts_state.dart';
+import 'sessions_state.dart';
 
 /// Where a slash command runs.
 enum SlashCommandKind {
@@ -293,14 +294,27 @@ final hostCommandsProvider = FutureProvider.autoDispose.family<List<SlashCommand
   }
 });
 
-/// The session's skills as palette rows (none for a new chat).
+final Map<HostRef, List<SlashCommand>> _lastSkillCommands = {};
+
+List<SlashCommand> _skillRows(List<SkillInfo> skills) => [
+  for (final s in skills)
+    SlashCommand(name: s.name, label: s.name, description: s.description, hint: '', kind: SlashCommandKind.skill),
+];
+
+/// The session's skills as palette rows. A new chat has no session yet, so it
+/// reuses the newest ordinary session's catalog (project skills depend on cwd)
+/// and the last settled list while that fetch is in flight.
 final skillCommandsProvider = Provider.autoDispose.family<List<SlashCommand>, String?>((ref, sessionId) {
-  if (sessionId == null) return const [];
-  final skills = ref.watch(skillsProvider(sessionId)).value ?? const [];
-  return [
-    for (final s in skills)
-      SlashCommand(name: s.name, label: s.name, description: s.description, hint: '', kind: SlashCommandKind.skill),
-  ];
+  final host = ref.watch(activeHostProvider);
+  var target = sessionId;
+  if (target == null) {
+    final sessions = ref.watch(sessionsProvider).value;
+    target = sessions?.where((s) => !s.isSubagent && s.sessionId.isNotEmpty).firstOrNull?.sessionId;
+  }
+  if (target == null) return _lastSkillCommands[host] ?? const [];
+  final skills = ref.watch(skillsProvider(target)).value ?? const [];
+  if (skills.isNotEmpty) _lastSkillCommands[host] = _skillRows(skills);
+  return _lastSkillCommands[host] ?? _skillRows(skills);
 });
 
 /// Everything the palette offers for [sessionId].

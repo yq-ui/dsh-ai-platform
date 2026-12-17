@@ -15,6 +15,20 @@ import sys
 import tarfile
 import tempfile
 
+# 用户在插件列表里明确划掉、不再随包分发的内置插件。
+# 名称取自 extras 的 manifest.json（bundles / nativePlugins）。
+EXCLUDED_PLUGINS = {
+    "dsh-transcript-import",
+    "dsh-wechat-claw",
+    "local-ai-group",
+    "local-bot-team",
+    "local-hubcodex-balance",
+    "local-team-prompt",
+    "@cocofhu/anime-find",
+    "ds-bot",
+    "dsh-ops",
+}
+
 
 def sha256_file(path):
     h = hashlib.sha256()
@@ -86,8 +100,45 @@ def main():
             tar.extractall(rootfs, filter="tar")
 
         target = os.path.join(rootfs, "opt/dsh-go/bundled")
-        with open(os.path.join(target, "manifest.json"), "rb") as f:
+        manifest_path = os.path.join(target, "manifest.json")
+        with open(manifest_path, "rb") as f:
             bundles = json.load(f)
+
+        # 仓库内的受控覆写：修正内置插件缺陷，每次打包时覆盖同样的 extras 版本。
+        overrides = os.path.join(os.path.dirname(os.path.abspath(__file__)), "overrides")
+        if os.path.isdir(overrides):
+            for walk_root, _, walk_files in os.walk(overrides):
+                for filename in walk_files:
+                    src = os.path.join(walk_root, filename)
+                    dst = os.path.join(target, os.path.relpath(src, overrides))
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    shutil.copy2(src, dst)
+
+        for key in ("bundles", "nonBundles"):
+            bundles[key] = [
+                entry for entry in bundles.get(key, [])
+                if entry.get("name") not in EXCLUDED_PLUGINS
+            ]
+        bundles["nativePlugins"] = [
+            name for name in bundles.get("nativePlugins", [])
+            if name not in EXCLUDED_PLUGINS
+        ]
+        bundles["compat"] = {
+            key: value for key, value in bundles.get("compat", {}).items()
+            if key.rsplit("@", 1)[0] not in EXCLUDED_PLUGINS
+        }
+        bundles["removed"] = sorted(set(bundles.get("removed", [])) | EXCLUDED_PLUGINS)
+        with open(manifest_path, "w", encoding="utf-8") as f:
+            json.dump(bundles, f, ensure_ascii=False, indent=1)
+            f.write("\n")
+
+        node_modules = os.path.join(target, "node_modules")
+        for name in EXCLUDED_PLUGINS:
+            package_path = os.path.join(node_modules, name)
+            if os.path.commonpath([node_modules, package_path]) != node_modules:
+                raise SystemExit("bake_extras: unsafe excluded package path " + name)
+            if os.path.isdir(package_path) and not os.path.islink(package_path):
+                shutil.rmtree(package_path)
         skills = [
             d for d in os.listdir(os.path.join(target, "skills"))
             if os.path.isfile(os.path.join(target, "skills", d, "SKILL.md"))

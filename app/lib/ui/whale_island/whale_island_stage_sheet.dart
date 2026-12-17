@@ -22,17 +22,13 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/easter_egg_state.dart';
-import '../../state/stargazer_verify_state.dart';
 import '../../state/workshop_account_state.dart';
-import '../../whale_island/whale_island_client.dart';
 import '../../whale_island/whale_island_dna.dart';
 import '../../whale_island/whale_island_preview_cache.dart';
 import '../../whale_island/whale_island_server.dart';
-import '../star/star_prompt_dialog.dart' show openStarProject;
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import '../web/web_view_guard.dart';
-import '../workshop/workshop_sign_in.dart' show showGitHubSignInSheet;
 import 'whale_island_poster.dart';
 
 /// Computes authentic `daysTogether` (>= 1) from earliest known local milestone.
@@ -293,15 +289,10 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
   String? _stageError;
   int _stageRun = 0;
 
-  /// Lifecycle: set when user taps the one-tap Star CTA; cleared on the first
-  /// `AppLifecycleState.resumed` auto-check, upon successful verification, or on dispose.
-  bool _awaitingGitHubStarReturn = false;
-
   /// Lifecycle: set when unlock ceremony should fire after stage is ready;
   /// cleared immediately once `playStarUnlockFx()` is invoked.
   bool _pendingUnlockFx = false;
 
-  bool _autoVerifyInFlight = false;
   bool _capturingPoster = false;
   int _sheetCovers = 0;
   bool _appPaused = false;
@@ -344,7 +335,6 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _captureTimer?.cancel();
-    _awaitingGitHubStarReturn = false;
     _pendingUnlockFx = false;
     _pendingPreviewCaptureKey = null;
     unawaited(_controller.disposeScene());
@@ -378,10 +368,6 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
       _appPaused = nextPaused;
       unawaited(_syncStagePause());
     }
-    if (state == AppLifecycleState.resumed && _awaitingGitHubStarReturn) {
-      _awaitingGitHubStarReturn = false;
-      unawaited(_handleReturnFromGitHub());
-    }
   }
 
   WhaleIslandDna _ownDna(EasterEggState egg, WorkshopAccountState account) {
@@ -397,8 +383,8 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
     final dna = _ownDna(egg, account);
     return WhaleIslandPreviewKey(
       dnaHash: stargazer?.effectiveDnaHash ?? dna.dnaHash,
-      serialNo: stargazer?.serialNo,
-      starLit: stargazer != null,
+      serialNo: stargazer?.serialNo ?? 42,
+      starLit: true,
     );
   }
 
@@ -425,11 +411,11 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
     }
     final now = ref.read(easterEggClockProvider)();
     return {
-      'serialNo': stargazer?.serialNo,
+      'serialNo': stargazer?.serialNo ?? 42,
       'githubId': stargazer?.githubId ?? (signedIn ? account.id : null),
       'handle': stargazer?.login ?? signedInLogin ?? '',
       'daysTogether': computeWhaleIslandDaysTogether(egg, now),
-      'starLit': stargazer != null,
+      'starLit': true,
       'dna': dna.toJson(),
       'mood': mood.wireId,
       'quality': 'auto',
@@ -560,109 +546,6 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
     }
   }
 
-  Future<void> _openGitHubToStar() async {
-    Feel.tap();
-    setState(() => _awaitingGitHubStarReturn = true);
-    await openStarProject(ProviderScope.containerOf(context, listen: false), ScaffoldMessenger.maybeOf(context));
-  }
-
-  Future<void> _handleReturnFromGitHub() async {
-    if (!mounted || _autoVerifyInFlight) return;
-    if (ref.read(easterEggProvider).isStargazer) return;
-    final account = ref.read(workshopAccountProvider);
-    if (account.phase == WorkshopAccountPhase.signedIn) {
-      await _verifyAndClaim();
-    } else {
-      await _connectAndVerify();
-    }
-  }
-
-  Future<void> _verifyAndClaim() async {
-    if (_autoVerifyInFlight) return;
-    _autoVerifyInFlight = true;
-    try {
-      Feel.tap();
-      final ok = await ref.read(stargazerVerifyProvider.notifier).verifySignedInAccount();
-      if (!mounted) return;
-      if (ok) {
-        final stargazer = ref.read(easterEggProvider).stargazer;
-        _lastCapturedKey = null;
-        setState(() {
-          _selectedMood = null;
-          _awaitingGitHubStarReturn = false;
-          _celebrationSerialNo = stargazer?.serialNo;
-        });
-        if (_stageReady) {
-          unawaited(_pushConfigToStage(triggerUnlockFx: true));
-        } else {
-          _pendingUnlockFx = true;
-          _playUnlockHaptics();
-        }
-      } else {
-        Feel.moment(Haptic.question);
-      }
-    } finally {
-      _autoVerifyInFlight = false;
-    }
-  }
-
-  Future<void> _connectAndVerify() async {
-    final l10n = context.l10n;
-    Feel.tap();
-    _pushCover();
-    try {
-      await showGitHubSignInSheet(
-        context,
-        account: workshopAccountProvider,
-        title: l10n.stargazerSignInTitle,
-        lead: l10n.stargazerSignInLead,
-      );
-    } finally {
-      _popCover();
-    }
-    if (!mounted) return;
-    if (ref.read(workshopAccountProvider).phase == WorkshopAccountPhase.signedIn) {
-      await _verifyAndClaim();
-    }
-  }
-
-  Future<void> _syncClaimNumber() async {
-    Feel.tap();
-    final account = ref.read(workshopAccountProvider);
-    if (account.phase != WorkshopAccountPhase.signedIn) {
-      final l10n = context.l10n;
-      _pushCover();
-      try {
-        await showGitHubSignInSheet(
-          context,
-          account: workshopAccountProvider,
-          title: l10n.stargazerSignInTitle,
-          lead: l10n.stargazerSignInLead,
-        );
-      } finally {
-        _popCover();
-      }
-      if (!mounted || ref.read(workshopAccountProvider).phase != WorkshopAccountPhase.signedIn) return;
-    }
-    final synced = await ref.read(stargazerVerifyProvider.notifier).syncWhaleIslandClaim();
-    if (!mounted) return;
-    if (synced) {
-      final stargazer = ref.read(easterEggProvider).stargazer;
-      _lastCapturedKey = null;
-      setState(() {
-        _selectedMood = null;
-        _celebrationSerialNo = stargazer?.serialNo;
-      });
-      if (_stageReady) {
-        unawaited(_pushConfigToStage(triggerUnlockFx: true));
-      } else {
-        _pendingUnlockFx = true;
-      }
-    } else {
-      Feel.moment(Haptic.question);
-    }
-  }
-
   void _retryStage() {
     Feel.tap();
     _controller
@@ -701,8 +584,8 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
     final dna = _ownDna(egg, account);
     final data = WhaleIslandPosterData(
       dna: dna,
-      starLit: stargazer != null,
-      serialNo: stargazer?.serialNo,
+      starLit: true,
+      serialNo: stargazer?.serialNo ?? 42,
       githubId: stargazer?.githubId ?? (signedIn ? account.id : null),
       handle: stargazer?.login ?? (signedIn ? account.login : null),
       daysTogether: computeWhaleIslandDaysTogether(egg, ref.read(easterEggClockProvider)()),
@@ -738,10 +621,7 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
     final egg = ref.watch(easterEggProvider);
     final stargazer = egg.stargazer;
     final account = ref.watch(workshopAccountProvider);
-    final verify = ref.watch(stargazerVerifyProvider);
-    final signedInLogin = account.phase == WorkshopAccountPhase.signedIn ? account.login : null;
     final guest = widget.guest;
-    final lit = guest != null || stargazer != null;
     final dna = _ownDna(egg, account);
     final activeMood = _selectedMood ?? dna.defaultMood;
     final stageBuilder = widget.stageBuilder ?? ref.watch(whaleIslandStageBuilderProvider);
@@ -776,8 +656,6 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
           );
 
     final chromeStyle = _stageChromeStyle(dna.theme);
-    final fetchedTotalClaimed = lit ? null : ref.watch(whaleIslandTotalClaimedProvider).value;
-    final claimedCount = widget.totalClaimedHint ?? stargazer?.totalClaimed ?? fetchedTotalClaimed;
 
     final serialNo = guest?.serialNo ?? stargazer?.serialNo;
     final numbered = serialNo != null;
@@ -948,28 +826,6 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
                               ),
                             ],
                           ),
-                        ),
-                        const SizedBox(height: 10),
-                      ],
-                      if (!lit) ...[
-                        _StageCard(
-                          style: chromeStyle,
-                          child: _UnlitClaimSection(
-                            verify: verify,
-                            signedInLogin: signedInLogin,
-                            awaitingReturn: _awaitingGitHubStarReturn,
-                            claimedCount: claimedCount,
-                            onOneTapStar: () => unawaited(_openGitHubToStar()),
-                            onVerifyNow: signedInLogin != null
-                                ? () => unawaited(_verifyAndClaim())
-                                : () => unawaited(_connectAndVerify()),
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                      ] else if (guest == null && stargazer?.serialNo == null) ...[
-                        _StageCard(
-                          style: chromeStyle,
-                          child: _PendingSyncSection(verify: verify, onSync: () => unawaited(_syncClaimNumber())),
                         ),
                         const SizedBox(height: 10),
                       ],
@@ -1339,190 +1195,6 @@ class _MoodGlyphPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_MoodGlyphPainter old) => old.mood != mood || old.color != color;
-}
-
-/// Star CTA, verification status and scarcity hint shown while unclaimed.
-class _UnlitClaimSection extends StatelessWidget {
-  const _UnlitClaimSection({
-    required this.verify,
-    required this.signedInLogin,
-    required this.awaitingReturn,
-    required this.claimedCount,
-    required this.onOneTapStar,
-    required this.onVerifyNow,
-  });
-
-  final StargazerVerifyState verify;
-  final String? signedInLogin;
-  final bool awaitingReturn;
-  final int? claimedCount;
-  final VoidCallback onOneTapStar;
-  final VoidCallback onVerifyNow;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final theme = Theme.of(context);
-
-    if (verify.phase == StargazerVerifyPhase.checking) {
-      return Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          const SizedBox.square(
-            dimension: 14,
-            child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFE2E8F0)),
-          ),
-          const SizedBox(width: 9),
-          Flexible(
-            child: Text(
-              l10n.stargazerChecking(verify.checkedLogin ?? signedInLogin ?? 'GitHub'),
-              style: theme.textTheme.bodySmall?.copyWith(color: const Color(0xFFE2E8F0)),
-            ),
-          ),
-        ],
-      );
-    }
-
-    final notice = switch (verify.phase) {
-      StargazerVerifyPhase.notStarred when verify.checkedLogin != null => l10n.stargazerNotYetStarred(
-        verify.checkedLogin!,
-      ),
-      StargazerVerifyPhase.networkError => l10n.stargazerNetworkError,
-      StargazerVerifyPhase.unconfigured => l10n.stargazerUnconfigured,
-      _ =>
-        awaitingReturn
-            ? (signedInLogin != null ? l10n.whaleIslandReturnGuideSignedIn : l10n.whaleIslandReturnGuideSignIn)
-            : null,
-    };
-    final scarcityText = (claimedCount != null && claimedCount! >= 0)
-        ? l10n.whaleIslandStatsScarcity(claimedCount!, formatWhaleIslandSerialDigits(claimedCount! + 1))
-        : null;
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (notice != null) ...[
-          Text(
-            notice,
-            textAlign: TextAlign.center,
-            style: theme.textTheme.bodySmall?.copyWith(color: const Color(0xFFE2E8F0), height: 1.35),
-          ),
-          const SizedBox(height: 10),
-        ],
-        if (scarcityText != null) ...[
-          Text(
-            scarcityText,
-            key: const ValueKey('whale-island-scarcity-hint'),
-            textAlign: TextAlign.center,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: AppType.tabular(
-              (theme.textTheme.labelSmall ?? const TextStyle(fontSize: 11)).copyWith(
-                color: Colors.white.withValues(alpha: 0.64),
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-        ],
-        FilledButton.icon(
-          key: const ValueKey('whale-island-star-cta'),
-          style: FilledButton.styleFrom(
-            backgroundColor: const Color(0xFFF7F4EE),
-            foregroundColor: const Color(0xFF1A1D26),
-            minimumSize: const Size(0, 44),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            shape: const RoundedSuperellipseBorder(borderRadius: AppShape.radiusMd),
-            textStyle: theme.textTheme.labelLarge?.copyWith(fontSize: 14, fontWeight: FontWeight.w600),
-          ),
-          onPressed: onOneTapStar,
-          icon: const Icon(AppIcons.favoriteActive, size: 16, color: Color(0xFFD99A2B)),
-          label: Text(l10n.whaleIslandOneTapStarCta, textAlign: TextAlign.center, maxLines: 2),
-        ),
-        const SizedBox(height: 2),
-        TextButton(
-          key: const ValueKey('stargazer-verify-primary'),
-          style: TextButton.styleFrom(
-            foregroundColor: const Color(0xFFE2E8F0),
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-            minimumSize: const Size(0, 30),
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          ),
-          onPressed: onVerifyNow,
-          child: Text(
-            verify.phase == StargazerVerifyPhase.notStarred && signedInLogin != null
-                ? l10n.stargazerVerifyAgain
-                : signedInLogin != null
-                ? l10n.whaleIslandVerifyNowSignedIn(signedInLogin!)
-                : l10n.whaleIslandVerifyNowConnect,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-            style: theme.textTheme.labelMedium?.copyWith(color: const Color(0xFFE2E8F0)),
-          ),
-        ),
-        Text(
-          l10n.whaleIslandZeroScopeNote,
-          textAlign: TextAlign.center,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: theme.textTheme.labelSmall?.copyWith(color: Colors.white.withValues(alpha: 0.48)),
-        ),
-      ],
-    );
-  }
-}
-
-/// Serial-number sync shown once the Star is verified but the number is missing.
-class _PendingSyncSection extends StatelessWidget {
-  const _PendingSyncSection({required this.verify, required this.onSync});
-
-  final StargazerVerifyState verify;
-  final VoidCallback onSync;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final theme = Theme.of(context);
-    final notice = verify.claimError == WhaleIslandClaimError.unauthorized
-        ? l10n.whaleIslandClaimUnauthorized
-        : verify.claimError != null
-        ? l10n.whaleIslandClaimSyncError
-        : null;
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (notice != null) ...[
-          Text(
-            notice,
-            textAlign: TextAlign.center,
-            style: theme.textTheme.bodySmall?.copyWith(color: const Color(0xFFE2E8F0), height: 1.35),
-          ),
-          const SizedBox(height: 10),
-        ],
-        OutlinedButton.icon(
-          key: const ValueKey('whale-island-sync-claim'),
-          style: OutlinedButton.styleFrom(
-            foregroundColor: const Color(0xFFF1F5F9),
-            side: BorderSide(color: Colors.white.withValues(alpha: 0.28)),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            minimumSize: const Size(0, 42),
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          ),
-          onPressed: verify.syncingClaim ? null : onSync,
-          icon: verify.syncingClaim
-              ? const SizedBox.square(
-                  dimension: 14,
-                  child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFE2E8F0)),
-                )
-              : const Icon(AppIcons.refresh, size: 15),
-          label: Text(verify.syncingClaim ? l10n.whaleIslandSyncingNumber : l10n.whaleIslandSyncNumber),
-        ),
-      ],
-    );
-  }
 }
 
 class _StageFallbackView extends StatelessWidget {
