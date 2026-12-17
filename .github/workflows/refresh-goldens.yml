@@ -1,0 +1,31 @@
+name: Refresh UI goldens
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  refresh:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.7'
+          channel: stable
+          cache: true
+      - name: update collected UI goldens
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter test --update-goldens test/settings test/landscape/landscape_golden_test.dart test/whale_island/whale_island_golden_test.dart test/access/phone_mode_golden_test.dart
+      - name: list and bundle changed goldens
+        run: |
+          git status --short -- 'app/test/**/goldens/*.png' 'app/test/**/goldens/*''
+          git diff --name-only -- 'app/test/**/goldens/*.png' > /tmp/goldens.list
+          tar -czf /tmp/goldens.tgz -T /tmp/goldens.list
+          cat /tmp/goldens.list
+      - uses: actions/upload-artifact@v4
+        with:
+          name: refreshed-goldens
+          path: /tmp/goldens.tgz
+          if-no-files-found: error
