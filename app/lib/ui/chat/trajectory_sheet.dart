@@ -19,6 +19,7 @@ import '../common/think_glyph.dart';
 import '../common/tool_glyph.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import '../trace_map/trace_map_page.dart';
 import 'run_info.dart';
 import 'step_detail_page.dart';
 import 'usage_sheet.dart' show formatPercent, formatTokens;
@@ -89,7 +90,7 @@ class TrajectorySheet extends ConsumerWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _Header(trace: trace, total: total),
+                  _Header(trace: trace, total: total, sessionId: sessionId),
                   _Composition(trace: trace, total: total),
                   Expanded(
                     child: ScrollEdgeFade(
@@ -191,10 +192,11 @@ class _FollowTailState extends State<_FollowTail> {
 
 /// 标题行:左上角关闭,"本轮轨迹 · 47 秒";没正常结束时下面一行说明。
 class _Header extends StatelessWidget {
-  const _Header({required this.trace, required this.total});
+  const _Header({required this.trace, required this.total, required this.sessionId});
 
   final TurnTrace trace;
   final Duration total;
+  final String sessionId;
 
   @override
   Widget build(BuildContext context) {
@@ -263,7 +265,12 @@ class _Header extends StatelessWidget {
               ),
             ),
           ),
-          if (showClose) const SizedBox(width: 8),
+          SheetIconButton(
+            icon: AppIcons.trajectory,
+            tooltip: (Localizations.maybeLocaleOf(context)?.languageCode ?? 'zh') == 'zh' ? '思维图谱' : 'Mind map',
+            onPressed: () => Navigator.of(context).push(TraceMapPage.route(sessionId)),
+          ),
+          if (showClose) const SizedBox(width: 4),
           if (showClose)
             Padding(
               padding: EdgeInsets.only(top: math.max(0, (line - 44) / 2)),

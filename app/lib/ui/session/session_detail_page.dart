@@ -54,6 +54,7 @@ import '../shell/page_frame.dart';
 import '../terminal/terminal_page.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import '../trace_map/trace_map_page.dart';
 import 'conversation_panes.dart';
 import 'session_tab.dart';
 
@@ -249,6 +250,11 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage> with Tick
 
   void _openTerminal() => Navigator.of(context).push(TerminalPage.route(widget.sessionId));
 
+  void _openTraceMap() => Navigator.of(context).push(TraceMapPage.route(widget.sessionId));
+
+  String _traceMapLabel(BuildContext context) =>
+      (Localizations.maybeLocaleOf(context)?.languageCode ?? 'zh') == 'zh' ? '思维图谱' : 'Mind map';
+
   /// The page's bar: ‹ back, the title once the hero is gone, the terminal.
   Widget _pageBar(BuildContext context, String title) => SizedBox(
     height: _pageBarHeight,
@@ -285,6 +291,8 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage> with Tick
             ),
             const SizedBox(width: 8),
             // Mirrors the back button: the title stays centred.
+            GlassIconButton(icon: AppIcons.trajectory, tooltip: _traceMapLabel(context), onPressed: _openTraceMap),
+            const SizedBox(width: 8),
             GlassIconButton(icon: AppIcons.terminal, tooltip: context.l10n.hubTerminal, onPressed: _openTerminal),
           ],
         ),
@@ -315,6 +323,8 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage> with Tick
                 ),
               ),
             ),
+            const SizedBox(width: 8),
+            GlassIconButton(icon: AppIcons.trajectory, tooltip: _traceMapLabel(context), onPressed: _openTraceMap),
             const SizedBox(width: 8),
             GlassIconButton(icon: AppIcons.terminal, tooltip: context.l10n.hubTerminal, onPressed: _openTerminal),
             const SizedBox(width: 8),
@@ -495,7 +505,10 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage> with Tick
         final drag = DetailSheetScope.maybeOf(context)?.dragArea;
         final titleBar = SheetTitleBar(
           l10n.hubSessionDetails,
-          actions: [SheetIconButton(icon: AppIcons.terminal, tooltip: l10n.hubTerminal, onPressed: _openTerminal)],
+          actions: [
+            SheetIconButton(icon: AppIcons.trajectory, tooltip: _traceMapLabel(context), onPressed: _openTraceMap),
+            SheetIconButton(icon: AppIcons.terminal, tooltip: l10n.hubTerminal, onPressed: _openTerminal),
+          ],
         );
         return Column(
           children: [

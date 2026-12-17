@@ -26,6 +26,7 @@ void main() {
       'terminal-noir',
       'sakura-card',
       'amber-cafe',
+      'glacier-ink',
     ]);
     for (final pack in ThemePack.builtIns) {
       final parsed = ThemePack.parse(pack.toJson());

@@ -65,6 +65,7 @@ class ChatHeader extends ConsumerStatefulWidget {
     this.onTitleTap,
     this.onNewChat,
     this.onCall,
+    this.onTraceMap,
     this.scrolledUnder,
   });
 
@@ -90,6 +91,9 @@ class ChatHeader extends ConsumerStatefulWidget {
 
   /// 「语音通话」 with this conversation; the key sits before 新对话's.
   final VoidCallback? onCall;
+
+  /// 「思维图谱」 opens the live, zero-token thought map of this conversation.
+  final VoidCallback? onTraceMap;
 
   /// Whether content has scrolled under the bar, 0..1. Drives the top fade:
   /// at rest the page is one clean surface, the fade only appears once there is
@@ -339,6 +343,31 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      SmoothSize(
+                        duration: AppMotion.of(context, AppMotion.quick),
+                        child: widget.onTraceMap == null
+                            ? const SizedBox.shrink()
+                            : Padding(
+                                padding: const EdgeInsets.only(left: HeaderTrailingSlot.gap),
+                                child: SizedBox.square(
+                                  key: const ValueKey('chat-trace-map'),
+                                  dimension: 44,
+                                  child: GlassSurface(
+                                    tier: GlassTier.chrome,
+                                    style: headerButtonStyle,
+                                    circle: true,
+                                    grouped: true,
+                                    onTap: widget.onTraceMap,
+                                    child: Tooltip(
+                                      message: (Localizations.maybeLocaleOf(context)?.languageCode ?? 'zh') == 'zh'
+                                          ? '思维图谱'
+                                          : 'Mind map',
+                                      child: Center(child: Icon(AppIcons.trajectory, size: 21, color: colors.onSurface)),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                      ),
                       SmoothSize(
                         duration: AppMotion.of(context, AppMotion.quick),
                         child: widget.onCall == null
