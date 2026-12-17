@@ -592,10 +592,29 @@ export function installRoleCardHistoryCompaction(ctx) {
   }
 }
 
-/**
- * 角色卡通过 systemPrompt.section 按会话注入：DSH 只在首次把该 section
- * 提交为系统消息，卡片内容不变时后续轮次不会重复发送；换卡或中止后继续也复用同一条。
- */
+// 普通会话由稳定的 systemPrompt section 保存完整角色卡。DSH 只在首次提交
+// 该 section，内容未变时后续请求复用已提交历史，compact 也会从同一段重建。
+const ROLE_SECTION_NAME = 'dshcard:role-card';
+
+function legacyCardInHistory(agent) {
+  try {
+    for (const seq of (agent?.session?.surface?.nodes || [])) {
+      const event = agent.session.eventAt(seq);
+      if (event?.type !== 'user/message') continue;
+      const message = event.data?.message;
+      if (message?.source?.kind !== 'agent-instructions') continue;
+      const blocks = Array.isArray(message.content) ? message.content : [];
+      if (blocks.some(block => block?.type === 'text' && block.text?.includes(CARD_BEGIN))) return true;
+    }
+  } catch {}
+  return false;
+}
+
+function rolePromptText(agent) {
+  // 老会话的兼容副本已经在历史中；同一角色由它承载，避免再追加一份全文。
+  return legacyCardInHistory(agent) ? '' : activeCardText();
+}
+
 export function installRoleCardPrompt(ctx) {
   try {
     ctx.inject(['systemPrompt', 'agents'], (owner) => {
@@ -604,14 +623,19 @@ export function installRoleCardPrompt(ctx) {
           if (agent?.options?.subagentDepth !== undefined && Number(agent.options.subagentDepth) > 0) return;
           const header = agent?.session?.header;
           if (header?.origin === 'subagent' || header?.parentSession) return;
-          agent.ctx.systemPrompt.section({
-            name: 'dshcard:role-card',
+          const section = {
+            name: ROLE_SECTION_NAME,
             order: 8500,
             interpolate: false,
-            text: () => activeCardText(),
+            text: () => rolePromptText(agent),
             replacement: '角色卡已更新。',
             retirement: '角色卡已停用。',
-          });
+          };
+          if (agent?.ctx?.systemPrompt?.section) {
+            agent.ctx.systemPrompt.section(section);
+          } else if (owner?.systemPrompt?.section) {
+            owner.systemPrompt.section(section);
+          }
         } catch (error) {
           log('prompt section failed', error && error.message);
         }
@@ -992,7 +1016,6 @@ function lockHeld() {
 
 export function apply(ctx) {
   installRoleCardPrompt(ctx);
-  installRoleCardHistoryCompaction(ctx);
   try {
     fs.mkdirSync(CARDS, { recursive: true });
     fs.mkdirSync(ORIG, { recursive: true });
@@ -1003,8 +1026,8 @@ export function apply(ctx) {
     log('started; inbox=' + INBOX + ' home=' + HOME);
   } catch (e) { log('start failed', e && e.message); }
   try {
-    if (ctx && ctx.commands && typeof ctx.commands.register === 'function') {
-      ctx.commands.register({
+    ctx.inject(['commands'], (owner) => {
+      owner.commands.register({
         definitionId: 'dshcard',
         name: 'card',
         description: '角色卡：list / use <名字> / import <路径> / off / verify',
@@ -1014,7 +1037,7 @@ export function apply(ctx) {
         }
       });
       log('command /card registered');
-    }
+    });
   } catch (e) { log('command register failed', e && e.message); }
   try { startUi(); } catch (e) { log('ui start failed', e && e.message); }
   if (ctx && ctx.effect) { try { ctx.effect(() => () => { if (timer) clearInterval(timer); }); } catch {} }

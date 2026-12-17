@@ -17,7 +17,7 @@ class LinuxDesktopPage extends ConsumerStatefulWidget {
   ConsumerState<LinuxDesktopPage> createState() => _LinuxDesktopPageState();
 }
 
-class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
+class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> with WidgetsBindingObserver {
   static const _guestWidth = 1280;
   static const _guestHeight = 720;
   Timer? _timer;
@@ -27,6 +27,10 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
   int _frameFails = 0;
   String _status = '';
   String? _captureSession;
+  bool _desktopRunning = false;
+  bool _routeEnabled = true;
+  bool _appResumed = true;
+  bool get _captureActive => _routeEnabled && _appResumed;
 
   // 屏幕键盘
   bool _showKeyboard = false;
@@ -45,9 +49,61 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_autoEnter());
     });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // TickerMode turns off once another route covers this page.
+    final enabled = TickerMode.of(context);
+    if (enabled != _routeEnabled) {
+      _routeEnabled = enabled;
+      _syncCaptureLifecycle();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final resumed = state == AppLifecycleState.resumed;
+    if (resumed != _appResumed) {
+      _appResumed = resumed;
+      _syncCaptureLifecycle();
+    }
+  }
+
+  /// The guest screenshot loop is expensive; stop it when the page is covered
+  /// or the app is backgrounded, and start it again when both are visible.
+  void _syncCaptureLifecycle() {
+    if (!_captureActive) {
+      _timer?.cancel();
+      _timer = null;
+      final sid = _captureSession;
+      _captureSession = null;
+      if (sid != null) unawaited(LinuxBridge().desktopAction('stopCapture', sid));
+      return;
+    }
+    final session = ref.read(linuxProvider).session;
+    if (!_desktopRunning) return;
+    if (session == null || _captureSession == session.id) return;
+    unawaited(_resumeCapture(session.id));
+  }
+
+  Future<void> _resumeCapture(String sessionId) async {
+    final bridge = LinuxBridge();
+    final r = await bridge.desktopAction('startCapture', sessionId);
+    if (!mounted || !_captureActive || !_desktopRunning) {
+      unawaited(bridge.desktopAction('stopCapture', sessionId));
+      return;
+    }
+    if (r['ok'] == true) {
+      _captureSession = sessionId;
+      setState(() => _status = '桌面已启动');
+      _startPolling();
+    }
   }
 
   /// 进入页面即自动准备好完整版会话与 XFCE，不用再点“一键进入桌面”。
@@ -132,18 +188,24 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
       }
       if (!mounted) return;
       if (r['ok'] == true || r['code'] == 'already_running') {
+        _desktopRunning = true;
         // 页面在的时候才开常驻抓帧循环；离开页面 dispose 时停掉，不在后台空转。
         try {
+          if (!_captureActive) {
+            setState(() => _status = '桌面已启动');
+            return;
+          }
           await bridge.desktopAction('startCapture', session.id);
-          if (!mounted) {
+          if (!mounted || !_captureActive) {
             unawaited(bridge.desktopAction('stopCapture', session.id));
+            if (mounted) setState(() => _status = '桌面已启动');
             return;
           }
           _captureSession = session.id;
         } catch (_) {
           // 抓帧循环起不来时 frame() 还有单次抓帧兜底，不影响桌面启动。
         }
-        if (!mounted) return;
+        if (!mounted || !_captureActive) return;
         _startPolling();
         setState(() => _status = '桌面已启动');
       } else {
@@ -195,7 +257,8 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
     if (session == null) return;
     setState(() => _busy = true);
     try {
-      await ref.read(linuxBridgeProvider).desktopAction('stop', session.id);
+    await ref.read(linuxBridgeProvider).desktopAction('stop', session.id);
+    _desktopRunning = false;
       _captureSession = null;
       _timer?.cancel();
       _timer = null;
@@ -225,12 +288,13 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
   void _startPolling() {
     _timer?.cancel();
     _frameFails = 0;
-    _timer = Timer.periodic(const Duration(milliseconds: 300), (_) async {
+    _timer = Timer.periodic(const Duration(milliseconds: 500), (_) async {
       if (_polling) return;
       final session = ref.read(linuxProvider).session;
       if (session == null) return;
       _polling = true;
       try {
+        if (!_captureActive) return;
         final r = await ref.read(linuxBridgeProvider).desktopFrame(session.id);
         if (!mounted) return;
         final bytes = r['bytes'];
@@ -405,6 +469,7 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     _moveTimer?.cancel();
     _spaceTimer?.cancel();

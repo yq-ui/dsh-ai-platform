@@ -9,6 +9,7 @@ import 'connection_state.dart';
 import 'features_state.dart';
 import 'hosts_state.dart';
 import 'sessions_state.dart';
+import 'workspaces_state.dart';
 
 /// Where a slash command runs.
 enum SlashCommandKind {
@@ -294,7 +295,7 @@ final hostCommandsProvider = FutureProvider.autoDispose.family<List<SlashCommand
   }
 });
 
-final Map<HostRef, List<SlashCommand>> _lastSkillCommands = {};
+final Map<HostRef, Map<String, List<SlashCommand>>> _lastSkillCommands = {};
 
 List<SlashCommand> _skillRows(List<SkillInfo> skills) => [
   for (final s in skills)
@@ -302,19 +303,34 @@ List<SlashCommand> _skillRows(List<SkillInfo> skills) => [
 ];
 
 /// The session's skills as palette rows. A new chat has no session yet, so it
-/// reuses the newest ordinary session's catalog (project skills depend on cwd)
-/// and the last settled list while that fetch is in flight.
+/// borrows the catalog of a session in the same directory it will start in.
+/// The host derives skill visibility from that session's cwd and preset; using
+/// an arbitrary recent session would show the wrong project skills.
 final skillCommandsProvider = Provider.autoDispose.family<List<SlashCommand>, String?>((ref, sessionId) {
-  final host = ref.watch(activeHostProvider);
-  var target = sessionId;
-  if (target == null) {
-    final sessions = ref.watch(sessionsProvider).value;
-    target = sessions?.where((s) => !s.isSubagent && s.sessionId.isNotEmpty).firstOrNull?.sessionId;
+  if (sessionId != null) {
+    final skills = ref.watch(skillsProvider(sessionId));
+    return skills.hasValue ? _skillRows(skills.requireValue) : const [];
   }
-  if (target == null) return _lastSkillCommands[host] ?? const [];
-  final skills = ref.watch(skillsProvider(target)).value ?? const [];
-  if (skills.isNotEmpty) _lastSkillCommands[host] = _skillRows(skills);
-  return _lastSkillCommands[host] ?? _skillRows(skills);
+  final conn = ref.watch(activeConnectionProvider).value;
+  if (conn == null) return const [];
+  final host = ref.watch(activeHostProvider);
+  final workspace = ref.watch(selectedWorkspaceProvider);
+  final cwd = workspace?.path ?? (conn.isLocal ? localWorkspaceDir : conn.workingDirectory);
+  if (cwd == null) return const [];
+  final sessions = ref.watch(sessionsProvider).value;
+  // A local blank session can be projected before its workspace is known;
+  // never borrow a different directory's project skills for it.
+  final target = sessions
+      ?.where((s) => !s.isSubagent && s.sessionId.isNotEmpty && s.cwd == cwd)
+      .firstOrNull?.sessionId;
+  if (target == null) return const [];
+  final skills = ref.watch(skillsProvider(target));
+  if (!skills.hasValue) return _lastSkillCommands[host]?[cwd] ?? const [];
+  final rows = _skillRows(skills.requireValue);
+  // An empty list is valid (no user-invocable skills in this directory) and
+  // must clear an earlier non-empty catalog for the same host and directory.
+  (_lastSkillCommands[host] ??= {})[cwd] = rows;
+  return rows;
 });
 
 /// Everything the palette offers for [sessionId].

@@ -1,9 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { lstat, mkdir, mkdtemp, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
+import fsPromises from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { installBundledContent } from '../boot/bundled-content.mjs';
+
+async function packSkills(bundle) {
+  const skills = {};
+  for (const name of ['alpha']) {
+    const root = join(bundle, 'skills', name);
+    const files = ['SKILL.md', 'extra/note.txt'];
+    const hash = createHash('sha256');
+    for (const file of files) {
+      const bytes = await readFile(join(root, file));
+      hash.update(file).update('\0').update(bytes).update('\0');
+    }
+    skills[name] = { files, fp: hash.digest('hex').slice(0, 24) };
+  }
+  await writeFile(join(bundle, 'skills/.dsh-bundled-fingerprints.json'), JSON.stringify({ schema: 1, skills }));
+}
 
 async function fixture() {
   const base = await mkdtemp(join(tmpdir(), 'dsh-bundled-'));
@@ -94,6 +112,125 @@ test('user-owned skill and existing real plugin directory are kept', async () =>
     await installBundledContent({ home: f.home, profileDir: f.profile, bundleRoot: f.bundle, logger: undefined, knownBad: new Map([['bad-pkg', 'fixture']]) });
     assert.equal(await readFile(join(f.home, 'skills/alpha/SKILL.md'), 'utf8'), 'mine');
     assert.equal((await readFile(join(f.profile, 'node_modules/pkg-a/package.json'), 'utf8')).includes('"pkg-a"'), true);
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
+test('stale native plugin link pointing into old bundle is removed, real user dir kept', async () => {
+  const f = await fixture();
+  try {
+    const nativeDir = join(f.home, 'dsh-go/plugins');
+    // 模拟当前 bundleRoot 留下的旧 nativePlugin 链接（manifest 里已不再列出）。
+    await mkdir(join(f.bundle, 'node_modules/stale-pkg'), { recursive: true });
+    await writeFile(join(f.bundle, 'node_modules/stale-pkg/package.json'), '{"name":"stale-pkg"}');
+    await mkdir(nativeDir, { recursive: true });
+    await symlink(join(f.bundle, 'node_modules/stale-pkg'), join(nativeDir, 'stale-pkg'));
+    // 用户真实目录不是软链，即使当前 manifest 不再列出也必须保留。
+    await mkdir(join(nativeDir, 'user-plugin'), { recursive: true });
+    await writeFile(join(nativeDir, 'user-plugin/package.json'), '{"name":"user-plugin"}');
+    // 指向别处的软链不是内置链接，不能误删。
+    await mkdir(join(f.base, 'outside'), { recursive: true });
+    await symlink(join(f.base, 'outside'), join(nativeDir, 'external-link'));
+
+    await installBundledContent({ home: f.home, profileDir: f.profile, bundleRoot: f.bundle, logger: undefined, knownBad: new Map([['bad-pkg', 'fixture']]) });
+
+    await assert.rejects(() => lstat(join(nativeDir, 'stale-pkg')), { code: 'ENOENT' });
+    assert.equal((await lstat(join(nativeDir, 'user-plugin'))).isDirectory(), true);
+    assert.equal(await readFile(join(nativeDir, 'user-plugin/package.json'), 'utf8'), '{"name":"user-plugin"}');
+    assert.equal(await readlink(join(nativeDir, 'external-link')), join(f.base, 'outside'));
+    // 当前 manifest 中的 pkg-a 重新建立原生插件链接。
+    assert.equal(await readlink(join(nativeDir, 'pkg-a')), join(f.bundle, 'node_modules/pkg-a'));
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
+test('skill fast path uses real bundle fingerprint and validates every known file', async () => {
+  const f = await fixture();
+  try {
+    await mkdir(join(f.bundle, 'skills/alpha/extra'), { recursive: true });
+    await writeFile(join(f.bundle, 'skills/alpha/extra/note.txt'), 'v1');
+    await packSkills(f.bundle);
+    const opts = { home: f.home, profileDir: f.profile, bundleRoot: f.bundle, logger: undefined, knownBad: new Map([['bad-pkg', 'fixture']]) };
+    const first = await installBundledContent(opts);
+    assert.equal(first.skills, 1);
+    const marker = await readFile(join(f.home, 'skills/.dsh-bundled-content'), 'utf8');
+    assert.match(marker, /"fingerprint"/);
+    assert.match(marker, /"alpha"/);
+    // 同一素材再次运行：快路径，不重拷。
+    const second = await installBundledContent(opts);
+    assert.equal(second.skills, 0);
+
+    // manifest 文本不变，但素材文件内容变化：旧代码只看 manifest 版本会漏判；
+    // 新代码按真实素材指纹必须重拷该技能。
+    await writeFile(join(f.bundle, 'skills/alpha/extra/note.txt'), 'v2-changed');
+    await packSkills(f.bundle);
+    const third = await installBundledContent(opts);
+    assert.equal(third.skills, 1);
+    assert.equal(await readFile(join(f.home, 'skills/alpha/extra/note.txt'), 'utf8'), 'v2-changed');
+
+    // 每个已知文件被删除也不能只信全局标记：必须重拷。
+    await rm(join(f.home, 'skills/alpha/extra/note.txt'));
+    const fourth = await installBundledContent(opts);
+    assert.equal(fourth.skills, 1);
+    assert.equal(await readFile(join(f.home, 'skills/alpha/extra/note.txt'), 'utf8'), 'v2-changed');
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
+test('user custom skill is preserved without counting it as a bundled skill', async () => {
+  const f = await fixture();
+  try {
+    await mkdir(join(f.home, 'skills/alpha'), { recursive: true });
+    await writeFile(join(f.home, 'skills/alpha/SKILL.md'), 'custom-skill');
+    const opts = { home: f.home, profileDir: f.profile, bundleRoot: f.bundle, logger: undefined, knownBad: new Map([['bad-pkg', 'fixture']]) };
+    const result = await installBundledContent(opts);
+    assert.equal(result.skills, 0);
+    assert.equal(await readFile(join(f.home, 'skills/alpha/SKILL.md'), 'utf8'), 'custom-skill');
+    const marker = JSON.parse(await readFile(join(f.home, 'skills/.dsh-bundled-content'), 'utf8'));
+    assert.equal(marker.skills.alpha, undefined);
+    // 用户自定义技能不会因为后续安装被覆盖。
+    await installBundledContent(opts);
+    assert.equal(await readFile(join(f.home, 'skills/alpha/SKILL.md'), 'utf8'), 'custom-skill');
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
+test('warm skill startup uses stat cache and recovers changed or deleted files', async () => {
+  const f = await fixture();
+  try {
+    await mkdir(join(f.bundle, 'skills/alpha/extra'), { recursive: true });
+    await writeFile(join(f.bundle, 'skills/alpha/extra/note.txt'), 'v1');
+    await packSkills(f.bundle);
+    const opts = { home: f.home, profileDir: f.profile, bundleRoot: f.bundle, logger: undefined, knownBad: new Map([['bad-pkg', 'fixture']]) };
+    const first = await installBundledContent(opts);
+    assert.equal(first.skills, 1);
+    const marker = JSON.parse(await readFile(join(f.home, 'skills/.dsh-bundled-content'), 'utf8'));
+    assert.equal(marker.schema, 2);
+
+    const reads = [];
+    const original = fsPromises.readFile;
+    fsPromises.readFile = async function (p, ...args) { reads.push(String(p)); return original.call(fsPromises, p, ...args); };
+    syncBuiltinESMExports();
+    let second;
+    try { second = await installBundledContent(opts); }
+    finally { fsPromises.readFile = original; syncBuiltinESMExports(); }
+    assert.equal(second.skills, 0);
+    assert.deepEqual(reads.filter((p) => p.includes(f.bundle + '/skills/')), []);
+
+    await writeFile(join(f.bundle, 'skills/alpha/extra/note.txt'), 'v2-changed');
+    await packSkills(f.bundle);
+    const third = await installBundledContent(opts);
+    assert.equal(third.skills, 1);
+    assert.equal(await readFile(join(f.home, 'skills/alpha/extra/note.txt'), 'utf8'), 'v2-changed');
+
+    await rm(join(f.home, 'skills/alpha/extra/note.txt'));
+    const fourth = await installBundledContent(opts);
+    assert.equal(fourth.skills, 1);
+    assert.equal(await readFile(join(f.home, 'skills/alpha/extra/note.txt'), 'utf8'), 'v2-changed');
   } finally {
     await rm(f.base, { recursive: true, force: true });
   }

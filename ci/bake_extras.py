@@ -41,6 +41,32 @@ def sha256_file(path):
     return h.hexdigest()
 
 
+def write_skill_fingerprints(target):
+    """与 runtime/boot/bundled-content.mjs 的 skillFingerprint 保持同一算法。"""
+    root = os.path.join(target, "skills")
+    skills = {}
+    for name in sorted(os.listdir(root)):
+        directory = os.path.join(root, name)
+        if not os.path.isfile(os.path.join(directory, "SKILL.md")):
+            continue
+        files = []
+        for walk_root, _, walk_files in os.walk(directory):
+            for filename in walk_files:
+                if filename == ".dsh-bundled":
+                    continue
+                files.append(os.path.relpath(os.path.join(walk_root, filename), directory).replace(os.sep, "/"))
+        files.sort()
+        aggregate = hashlib.sha256()
+        for relative in files:
+            aggregate.update(relative.encode("utf-8") + b"\0")
+            with open(os.path.join(directory, relative), "rb") as source:
+                aggregate.update(source.read())
+            aggregate.update(b"\0")
+        skills[name] = {"files": files, "fp": aggregate.hexdigest()[:24]}
+    with open(os.path.join(root, ".dsh-bundled-fingerprints.json"), "w", encoding="utf-8") as out:
+        json.dump({"schema": 1, "skills": skills}, out, ensure_ascii=False, separators=(",", ":"))
+
+
 def drain(command, sink):
     p = subprocess.Popen(command, stdout=subprocess.PIPE)
     h = hashlib.sha256()
@@ -143,6 +169,7 @@ def main():
             d for d in os.listdir(os.path.join(target, "skills"))
             if os.path.isfile(os.path.join(target, "skills", d, "SKILL.md"))
         ]
+        write_skill_fingerprints(target)
         print(
             f"bake_extras: {len(skills)} skills, {len(bundles.get('bundles', []))} bundles, "
             f"{len(bundles.get('nonBundles', []))} non-bundle plugins, "

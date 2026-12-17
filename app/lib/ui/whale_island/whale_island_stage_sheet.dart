@@ -383,7 +383,7 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
     final dna = _ownDna(egg, account);
     return WhaleIslandPreviewKey(
       dnaHash: stargazer?.effectiveDnaHash ?? dna.dnaHash,
-      serialNo: stargazer?.serialNo ?? 42,
+      serialNo: stargazer?.serialNo,
       starLit: true,
     );
   }
@@ -411,7 +411,7 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
     }
     final now = ref.read(easterEggClockProvider)();
     return {
-      'serialNo': stargazer?.serialNo ?? 42,
+      'serialNo': stargazer?.serialNo,
       'githubId': stargazer?.githubId ?? (signedIn ? account.id : null),
       'handle': stargazer?.login ?? signedInLogin ?? '',
       'daysTogether': computeWhaleIslandDaysTogether(egg, now),
@@ -585,7 +585,7 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
     final data = WhaleIslandPosterData(
       dna: dna,
       starLit: true,
-      serialNo: stargazer?.serialNo ?? 42,
+      serialNo: stargazer?.serialNo,
       githubId: stargazer?.githubId ?? (signedIn ? account.id : null),
       handle: stargazer?.login ?? (signedIn ? account.login : null),
       daysTogether: computeWhaleIslandDaysTogether(egg, ref.read(easterEggClockProvider)()),
@@ -670,7 +670,7 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
         '@${stargazer.login}',
         l10n.whaleIslandDaysTogether(computeWhaleIslandDaysTogether(egg, ref.read(easterEggClockProvider)())),
       ].join(' · '),
-      // Unclaimed: the traits it was rolled with; the claim card below says the rest.
+      // Local previews retain their generated traits without assigning a number.
       _ => dna.summaryTags(english: english).skip(1).join(' · '),
     };
 
@@ -794,7 +794,7 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
               ),
             ),
           ),
-          // Bottom: one segmented dock, plus a claim card only while unclaimed.
+          // Bottom dock with an optional celebration for an existing island number.
           Positioned(
             left: 0,
             right: 0,

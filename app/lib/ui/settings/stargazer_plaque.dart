@@ -158,11 +158,10 @@ class WhaleIslandCoverThumbnail extends StatelessWidget {
   }
 }
 
-/// One line of status under the entry title: the island's number once it has
-/// one, otherwise what is still missing.
-String whaleIslandEntrySubtitle(L10n l10n, StargazerRecord? stargazer) => switch (stargazer) {
+/// Only a previously assigned island number appears below the entry title.
+String? whaleIslandEntrySubtitle(L10n l10n, StargazerRecord? stargazer) => switch (stargazer) {
   final record? when record.serialNo != null => l10n.whaleIslandSettingsEntryLit(record.serialNo!),
-  _ => '',
+  _ => null,
 };
 
 /// The Whale Island row itself: a settings row like any other — tinted icon,
@@ -189,12 +188,10 @@ class _WhaleIslandEntryTile extends ConsumerWidget {
         tint: whaleIslandHue,
         title: l10n.whaleIslandSettingsEntryTitle,
         subtitle: statusOnTheRight ? null : whaleIslandEntrySubtitle(l10n, stargazer),
-        value: statusOnTheRight
+        value: statusOnTheRight && serialNo != null
             ? Text(
-                serialNo != null
-                    ? formatWhaleIslandSerial(serialNo)
-                    : '',
-                style: serialNo != null ? AppType.monoLabel() : null,
+                formatWhaleIslandSerial(serialNo),
+                style: AppType.monoLabel(),
               )
             : null,
         titleMaxLines: 1,

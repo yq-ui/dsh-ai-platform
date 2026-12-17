@@ -233,7 +233,7 @@ class LinuxDesktopManager(private val sessions: LinuxSessionManager) {
         val script = File(File(rootfs), "tmp/dsh-capture.sh")
         val body = "#!/bin/sh\nexport DISPLAY=:0\nwhile :; do\n" +
             "  $cmd -window root -resize 960x540 -quality 60 /tmp/.dsh-frame-next.jpg 2>/dev/null && mv -f /tmp/.dsh-frame-next.jpg /tmp/dsh-frame.jpg\n" +
-            "  sleep 0.25\ndone\n"
+            "  sleep 0.5\ndone\n"
         return try {
             script.parentFile?.mkdirs()
             script.writeText(body)
