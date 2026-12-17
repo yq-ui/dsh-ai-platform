@@ -59,7 +59,7 @@ void main() {
     final model = buildTraceMapModel(state);
     final tools = model.nodes.where((n) => n.kind == TraceNodeKind.tool).toList();
     expect(tools[0].state, TraceNodeState.waiting);
-    expect(tools[0].meta, 'shell__run');
+    expect(tools[0].meta, 'run');
     expect(tools[1].state, TraceNodeState.failed);
     expect(tools[1].detail, contains('测试失败'));
   });
