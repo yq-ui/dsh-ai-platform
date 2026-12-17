@@ -762,11 +762,17 @@ jobs:
           flutter-version: '3.47.7'
           channel: stable
           cache: true
+      - name: install rendering fonts
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y fonts-noto-cjk=1:20230817+repack1-3 fonts-noto-cjk-extra=1:20230817+repack1-3 fonts-noto-color-emoji
+          sudo install -Dm644 -t /usr/share/fonts/noto-cjk /usr/share/fonts/opentype/noto/NotoSansCJK-*.ttc
+          sudo install -Dm644 /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf /usr/share/fonts/noto/NotoColorEmoji.ttf
       - name: regenerate changed goldens
         working-directory: app
         run: |
           flutter pub get
-          flutter test --update-goldens test/settings test/landscape/landscape_golden_test.dart test/whale_island/whale_island_golden_test.dart
+          flutter test --update-goldens test/settings test/star test/landscape/landscape_golden_test.dart test/whale_island/whale_island_golden_test.dart
       - name: bundle changed goldens
         run: |
           git diff --name-only -- 'app/test/**/goldens/*.png' > /tmp/goldens.list
