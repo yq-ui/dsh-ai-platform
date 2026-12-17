@@ -368,7 +368,7 @@ TraceMapLayout layoutTraceMap(TraceMapModel model) {
     for (final kid in kids) {
       if (byId.containsKey(kid)) childRows.add(place(kid, depth + 1));
     }
-    final row = childRows.isNotEmpty ? (childRows.first + childRows.last) / 2 : nextRow++.toDouble();
+    final row = childRows.isNotEmpty ? (childRows.first + childRows.last) / 2 : (nextRow++).toDouble();
     rows[id] = row;
     return row;
   }
