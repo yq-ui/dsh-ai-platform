@@ -309,7 +309,7 @@ List<SlashCommand> _skillRows(List<SkillInfo> skills) => [
 final skillCommandsProvider = Provider.autoDispose.family<List<SlashCommand>, String?>((ref, sessionId) {
   if (sessionId != null) {
     final skills = ref.watch(skillsProvider(sessionId));
-    return skills.hasValue ? _skillRows(skills.requireValue) : const [];
+    return skills.hasValue ? _skillRows(skills.requireValue ?? const []) : const [];
   }
   final conn = ref.watch(activeConnectionProvider).value;
   if (conn == null) return const [];
@@ -326,7 +326,7 @@ final skillCommandsProvider = Provider.autoDispose.family<List<SlashCommand>, St
   if (target == null) return const [];
   final skills = ref.watch(skillsProvider(target));
   if (!skills.hasValue) return _lastSkillCommands[host]?[cwd] ?? const [];
-  final rows = _skillRows(skills.requireValue);
+  final rows = _skillRows(skills.requireValue ?? const []);
   // An empty list is valid (no user-invocable skills in this directory) and
   // must clear an earlier non-empty catalog for the same host and directory.
   (_lastSkillCommands[host] ??= {})[cwd] = rows;

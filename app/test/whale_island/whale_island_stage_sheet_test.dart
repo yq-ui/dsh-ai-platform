@@ -3,11 +3,8 @@ import 'dart:convert';
 
 import 'package:dsh_app/feel/feel.dart';
 import 'package:dsh_app/l10n/l10n.dart';
-import 'package:dsh_app/remote/secret_store.dart' show MemorySecretStore;
 import 'package:dsh_app/state/easter_egg_state.dart';
 import 'package:dsh_app/state/star_prompt.dart';
-import 'package:dsh_app/state/stargazer_verify_state.dart';
-import 'package:dsh_app/state/workshop_account_state.dart';
 import 'package:dsh_app/ui/settings/stargazer_plaque.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:dsh_app/whale_island/whale_island_client.dart';

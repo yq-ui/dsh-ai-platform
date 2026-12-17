@@ -50,13 +50,13 @@ jobs:
           path: runtime/.cache
           key: runtime-inputs-r16-${{ hashFiles('runtime/build-runtime.sh') }}
       - name: cache built runtime
-        if: ${{ inputs.runtime }}
+        if: ${{ github.event_name == 'push' || inputs.runtime }}
         uses: actions/cache@v4
         with:
           path: runtime/out
           key: runtime-out-${{ hashFiles('runtime/build-runtime.sh', 'runtime/lib/**', 'runtime/patches/**', 'runtime/locks/**') }}
       - name: fetch bundled skills, plugins and tools
-        if: ${{ inputs.runtime }}
+        if: ${{ github.event_name == 'push' || inputs.runtime }}
         run: |
           curl -fsSL --retry 8 --retry-delay 5 -o /tmp/extras.tar.xz \
             https://github.com/yq-ui/dsh-ai-platform/releases/download/builtin-extras-v1/extras.tar.xz
@@ -73,12 +73,12 @@ jobs:
         working-directory: app
         run: flutter pub get
       - name: build bundled runtime (arm64)
-        if: ${{ inputs.runtime }}
+        if: ${{ github.event_name == 'push' || inputs.runtime }}
         env:
           RUNTIME_REVISION: r17
         run: bash runtime/build-runtime.sh arm64-v8a
       - name: build box64 (aarch64 cross-compile)
-        if: ${{ inputs.runtime }}
+        if: ${{ github.event_name == 'push' || inputs.runtime }}
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
@@ -93,7 +93,7 @@ jobs:
           chmod 755 runtime/out/arm64-v8a/assets/runtime/box64/box64
           file runtime/out/arm64-v8a/assets/runtime/box64/box64
       - name: bake bundled skills, plugins and tools into the runtime rootfs
-        if: ${{ inputs.runtime }}
+        if: ${{ github.event_name == 'push' || inputs.runtime }}
         run: python3 ci/bake_extras.py runtime/out/arm64-v8a/assets/runtime /tmp/extras.tar.xz
       - name: mirror maven repositories
         run: |

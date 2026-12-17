@@ -59,7 +59,7 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> with Widget
   void didChangeDependencies() {
     super.didChangeDependencies();
     // TickerMode turns off once another route covers this page.
-    final enabled = TickerMode.of(context);
+    final enabled = TickerMode.valuesOf(context).enabled;
     if (enabled != _routeEnabled) {
       _routeEnabled = enabled;
       _syncCaptureLifecycle();
