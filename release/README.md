@@ -3,13 +3,13 @@
 | 项 | 值 |
 |---|---|
 | 文件 | `dsh-ai-platform-arm64.apk` |
-| 大小 | 1,718,191,486 字节 |
-| SHA-256 | `1ed818751f4486e7f89f0ab4292b83511ee98b15076d8d86caf425cdafcb0581` |
+| 大小 | 1,622,311,531 字节 |
+| SHA-256 | `d5d3d989de07944502cd2c827dd37fb6fa4ac71f221650338ce279af800e47c7` |
 | 包名 | `io.github.ccch1mneyyy.dsh_app.test`（side 版，与正式版 `io.github.ccch1mneyyy.dsh_app` 并存，数据独立） |
 | 应用名 | `DSH AI Platform` |
 | 版本 | 1.9.2+1，minSdk 26，targetSdk 28，arm64-v8a |
 | 签名 | Android Debug，证书 SHA-256 `E6:6F:5C:20:05:DC:2D:AE:49:9A:4C:CB:06:F7:31:7E:C4:BB:41:2B:A8:07:C4:64:19:CA:A7:6E:E9:41:97:DC`（固定 `ci/debug.keystore`，后续构建同签名可原地升级） |
-| 构建 | GitHub Actions run `49914816512`（源码 `yq-ui/dsh-ai-platform@8d6a276b`，自定义构建，内置技能/插件/工具） |
+| 构建 | GitHub Actions run `49942118826`（源码 `yq-ui/dsh-ai-platform@7ad9d7c9`，Flutter release/AOT 自定义构建，内置技能/插件/工具） |
 | 内容 | **完整版 Debian 13 内置且已预装 XFCE 桌面**（`assets/linux/debian_13_rootfs.tar.xz`，242,424,776 字节，含 XFCE/xfwm4/xfce4-session、Xvfb、xdotool、ImageMagick、procps、中文字体）、原生版 Ubuntu 24.04 运行时、proot 4 件套、Box64、Linux 工作台（「当前系统」卡片显示真实 os-release 标识、一键启动完整版/原生版按钮、自动解压、自动起会话、进度条）、Root 多通道检测与刷新、Linux 桌面自动准备并启动（XFCE 已内置）、MCP 工具中心、BOT 团队预设页；自构版已去掉首次「认准官方下载渠道」页、「使用与隐私说明」弹层、设置「帮助与关于」整组、远程更新入口；**内置 388 个技能、27 个 Cordis 插件、3 个非 bundle 插件、9 个 dsh-go 原生插件、REA/craft/dshcard/openmotion/browser 数据、Ghidra+JDK21+jadx+frida+r2+apktool+aapt+ffmpeg+Chromium 工具链**（详见 `BUNDLED_CONTENT.md`） |
 
 验包：runtime manifest、rootfs 归档、4 个 proot `.so` 全部存在；Debian 归档（242 MB）已通过 SHA-256 校验；side 包名 `.test`；应用名 `DSH AI Platform`。
@@ -28,6 +28,8 @@ adb install -r dsh-ai-platform-arm64.apk
 
 - 顶部「当前系统」卡片直接显示是不是完整版（完整版 · Debian 13 / 原生版 · Ubuntu 24.04），并显示从 `/etc/os-release` 读出的系统标识。
 - 进入工作台会自动准备完整版：首次自动解压内置归档并起会话，不用点安装、不用填路径、不用给存储权限；旧版基础 rootfs 会自动升级为预装桌面的新版。
+- 自本版本起 APK 用 Flutter **release/AOT** 构建（不再用 debug/JIT 分包），主界面与列表明显更流畅；签名仍是固定 `ci/debug.keystore`、包名 `.test` 不变，可直接覆盖安装。
+- Linux 桌面画面改为页面打开期间由客体内一个常驻 PRoot 抓帧循环（960×540 q60，原子写 `/tmp/dsh-frame.jpg`），宿主 `frame()` 直接读文件，不再每帧重启一次 PRoot+ImageMagick；页面离开/停止桌面即销毁抓帧进程。
 - 解压直接从 APK 资产读取并用双线程 ParallelXZInputStream 解压，不再先复制 242MB 到 cache、不再单线程 xz；自构版在应用启动后由首页后台预热完整版并起好会话，进入工作台/桌面直接可用。Linux 桌面进入即自动启动 XFCE，失败会显示 XFCE/Xvfb 日志尾行，不需要逐个点击。
 - 旁边可切「原生版」（App 自带 Ubuntu 24.04，不含桌面组件）。
 - 进入「Linux 桌面」会自动准备完整版、起会话并启动 XFCE，不用再点按钮；XFCE、Xvfb、xdotool、ImageMagick、procps 与中文字体都已内置，正常路径无需联网 apt（仅旧 rootfs 缺组件时才有 apt 兜底）。
