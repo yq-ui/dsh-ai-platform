@@ -8,7 +8,8 @@ import '../../linux/linux_bridge.dart';
 import '../../linux/linux_packages.dart';
 import '../../linux/linux_state.dart';
 
-/// Linux 桌面：一键自动准备完整版 Debian + XFCE，画面按截屏流显示，点击/文本经 xdotool 注入。
+/// Linux 桌面：自动准备完整版 Debian + XFCE，画面按截屏流显示；
+/// 下方提供「键盘」「鼠标」工具栏，输入经 xdotool 注入（FIFO 常驻循环，不每次重启 PRoot）。
 class LinuxDesktopPage extends ConsumerStatefulWidget {
   const LinuxDesktopPage({super.key});
 
@@ -25,8 +26,21 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
   bool _polling = false;
   int _frameFails = 0;
   String _status = '';
-  final _text = TextEditingController();
   String? _captureSession;
+
+  // 屏幕键盘
+  bool _showKeyboard = false;
+  bool _shift = false;
+  bool _symbols = false;
+  Timer? _spaceTimer;
+  DateTime? _lastSpaceTap;
+
+  // 鼠标模式
+  bool _mouseMode = false;
+  Offset? _pointer;
+  Timer? _moveTimer;
+  int _pendingDx = 0;
+  int _pendingDy = 0;
 
   @override
   void initState() {
@@ -36,8 +50,7 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
     });
   }
 
-  /// 进入页面即自动准备好完整版会话与 XFCE，不用再点“一键进入桌面”；
-  /// 桌面组件已随完整版 rootfs 内置，正常路径不需要联网安装。
+  /// 进入页面即自动准备好完整版会话与 XFCE，不用再点“一键进入桌面”。
   Future<void> _autoEnter() async {
     if (!ref.read(linuxProvider).installing) {
       await ref.read(linuxProvider.notifier).loadInfo();
@@ -46,15 +59,14 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
     await _start();
   }
 
-  /// 一键进入桌面：没有完整版会话就先解压+起会话，缺 XFCE/Xvfb 时用内置组件兜底
-  /// （旧 rootfs 才需要 apt 安装），最后启动 XFCE。
+  /// 一键进入桌面：没有完整版会话就先解压+起会话，缺 XFCE/Xvfb 时用内置组件兜底，
+  /// 最后启动 XFCE。
   Future<void> _start() async {
     if (_busy) return;
     setState(() {
       _busy = true;
       _status = '正在准备完整版 Debian 13…';
     });
-    // 解压期间同步显示百分比（首页预热进度也能看到）。
     var progressActive = true;
     final progress = Timer.periodic(const Duration(milliseconds: 600), (_) async {
       try {
@@ -187,10 +199,22 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
       _captureSession = null;
       _timer?.cancel();
       _timer = null;
+      _moveTimer?.cancel();
+      _moveTimer = null;
+      _pendingDx = 0;
+      _pendingDy = 0;
+      _spaceTimer?.cancel();
+      _spaceTimer = null;
+      _lastSpaceTap = null;
       if (mounted) {
         setState(() {
           _frame = null;
           _status = '桌面已停止';
+          _mouseMode = false;
+          _pointer = null;
+          _showKeyboard = false;
+          _shift = false;
+          _symbols = false;
         });
       }
     } finally {
@@ -237,16 +261,159 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
     await ref.read(linuxBridgeProvider).desktopTap(session.id, x, y);
   }
 
+  // ---------------- 键盘 ----------------
+
+  void _typeText(String text) {
+    final session = ref.read(linuxProvider).session;
+    if (session == null) return;
+    unawaited(ref.read(linuxBridgeProvider).desktopType(session.id, text));
+  }
+
+  void _sendKey(String key) {
+    final session = ref.read(linuxProvider).session;
+    if (session == null) return;
+    unawaited(ref.read(linuxBridgeProvider).desktopKey(session.id, key));
+  }
+
+  /// 普通空格有 380ms 延迟发送：期间再点一次空格 = 双击退出键盘，不产生多余空格。
+  void _flushPendingSpace() {
+    if (_spaceTimer != null) {
+      _spaceTimer!.cancel();
+      _spaceTimer = null;
+      _lastSpaceTap = null;
+      _typeText(' ');
+    }
+  }
+
+  void _onSpace() {
+    final session = ref.read(linuxProvider).session;
+    if (session == null) return;
+    final now = DateTime.now();
+    final last = _lastSpaceTap;
+    if (last != null && now.difference(last) <= const Duration(milliseconds: 380)) {
+      _spaceTimer?.cancel();
+      _spaceTimer = null;
+      _lastSpaceTap = null;
+      if (mounted) {
+        setState(() {
+          _showKeyboard = false;
+          _shift = false;
+          _symbols = false;
+        });
+      }
+      return;
+    }
+    _lastSpaceTap = now;
+    _spaceTimer?.cancel();
+    _spaceTimer = Timer(const Duration(milliseconds: 380), () {
+      _spaceTimer = null;
+      _lastSpaceTap = null;
+      _typeText(' ');
+    });
+  }
+
+  void _onChar(String ch) {
+    _flushPendingSpace();
+    _typeText(ch);
+    if (_shift) setState(() => _shift = false);
+  }
+
+  void _onSpecial(String key) {
+    _flushPendingSpace();
+    _sendKey(key);
+  }
+
+  void _toggleKeyboard() {
+    final session = ref.read(linuxProvider).session;
+    if (session == null) return;
+    if (_showKeyboard) _flushPendingSpace();
+    setState(() {
+      _showKeyboard = !_showKeyboard;
+      if (!_showKeyboard) {
+        _shift = false;
+        _symbols = false;
+      }
+    });
+    if (!_showKeyboard) {
+      _spaceTimer?.cancel();
+      _spaceTimer = null;
+      _lastSpaceTap = null;
+    }
+  }
+
+  // ---------------- 鼠标 ----------------
+
+  Future<void> _enterMouseMode() async {
+    final session = ref.read(linuxProvider).session;
+    if (session == null) return;
+    var p = const Offset(_guestWidth / 2, _guestHeight / 2);
+    try {
+      final r = await ref.read(linuxBridgeProvider).desktopPointer(session.id);
+      final x = r['x'];
+      final y = r['y'];
+      if (x is num && y is num) p = Offset(x.toDouble(), y.toDouble());
+    } catch (_) {
+      // 读不到指针位置就先从屏幕中心开始。
+    }
+    if (!mounted) return;
+    setState(() {
+      _mouseMode = true;
+      _pointer = Offset(
+        p.dx.clamp(0.0, _guestWidth - 1.0),
+        p.dy.clamp(0.0, _guestHeight - 1.0),
+      );
+    });
+  }
+
+  void _exitMouseMode() {
+    _moveTimer?.cancel();
+    _moveTimer = null;
+    _pendingDx = 0;
+    _pendingDy = 0;
+    if (_mouseMode && mounted) setState(() => _mouseMode = false);
+  }
+
+  void _mouseClick(int button) {
+    final session = ref.read(linuxProvider).session;
+    if (session == null) return;
+    unawaited(ref.read(linuxBridgeProvider).desktopClick(session.id, button));
+  }
+
+  void _onMousePanUpdate(DragUpdateDetails details, double scale) {
+    final p = _pointer;
+    if (p == null || scale <= 0) return;
+    final nx = (p.dx + details.delta.dx / scale).clamp(0.0, _guestWidth - 1.0);
+    final ny = (p.dy + details.delta.dy / scale).clamp(0.0, _guestHeight - 1.0);
+    final dx = (nx - p.dx).round();
+    final dy = (ny - p.dy).round();
+    if (dx == 0 && dy == 0) return;
+    setState(() => _pointer = Offset(p.dx + dx, p.dy + dy));
+    _pendingDx += dx;
+    _pendingDy += dy;
+    if (_moveTimer != null) return;
+    _moveTimer = Timer(const Duration(milliseconds: 50), () {
+      _moveTimer = null;
+      final session = ref.read(linuxProvider).session;
+      final dx = _pendingDx;
+      final dy = _pendingDy;
+      _pendingDx = 0;
+      _pendingDy = 0;
+      if (session == null || !_mouseMode || (dx == 0 && dy == 0)) return;
+      unawaited(ref.read(linuxBridgeProvider).desktopMove(session.id, dx, dy));
+    });
+  }
+
   @override
   void dispose() {
     _timer?.cancel();
+    _moveTimer?.cancel();
+    _spaceTimer?.cancel();
     final sid = _captureSession;
     _captureSession = null;
     if (sid != null) {
       // 停止常驻抓帧 PRoot；桌面本身保持运行，下次进页面 startCapture 再恢复。
       unawaited(LinuxBridge().desktopAction('stopCapture', sid));
     }
-    _text.dispose();
     super.dispose();
   }
 
@@ -327,64 +494,335 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> {
                     ),
                   );
                 }
-                // 画面按 16:9 等比缩放并居中；横屏/分屏时受高度约束，不再溢出。
                 final scale = (constraints.maxWidth / _guestWidth)
                     .clamp(0.0, constraints.maxHeight / _guestHeight)
                     .toDouble();
+                final screenWidth = _guestWidth * scale;
+                final screenHeight = _guestHeight * scale;
+                final image = Image.memory(
+                  frame,
+                  fit: BoxFit.fill,
+                  gaplessPlayback: true,
+                );
+                final p = _pointer;
                 return Center(
-                  child: GestureDetector(
-                    onTapDown: (d) {
-                      final x = (d.localPosition.dx / scale).round().clamp(
-                        0,
-                        _guestWidth - 1,
-                      );
-                      final y = (d.localPosition.dy / scale).round().clamp(
-                        0,
-                        _guestHeight - 1,
-                      );
-                      _tap(x, y);
-                    },
-                    child: SizedBox(
-                      width: _guestWidth * scale,
-                      height: _guestHeight * scale,
-                      child: Image.memory(
-                        frame,
-                        fit: BoxFit.fill,
-                        gaplessPlayback: true,
-                      ),
+                  child: SizedBox(
+                    width: screenWidth,
+                    height: screenHeight,
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: _mouseMode
+                              ? GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: () => _mouseClick(1),
+                                  onLongPress: () => _mouseClick(3),
+                                  onPanUpdate: (d) =>
+                                      _onMousePanUpdate(d, scale),
+                                  child: image,
+                                )
+                              : GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTapDown: (d) {
+                                    final x = (d.localPosition.dx / scale)
+                                        .round()
+                                        .clamp(0, _guestWidth - 1);
+                                    final y = (d.localPosition.dy / scale)
+                                        .round()
+                                        .clamp(0, _guestHeight - 1);
+                                    _tap(x, y);
+                                  },
+                                  child: image,
+                                ),
+                        ),
+                        if (_mouseMode && p != null)
+                          Positioned(
+                            left: (p.dx * scale)
+                                .clamp(0.0, screenWidth - 20 < 0 ? 0.0 : screenWidth - 20)
+                                .toDouble(),
+                            top: (p.dy * scale)
+                                .clamp(0.0, screenHeight - 26 < 0 ? 0.0 : screenHeight - 26)
+                                .toDouble(),
+                            child: IgnorePointer(
+                              child: CustomPaint(
+                                size: const Size(20, 26),
+                                painter: _CursorPainter(),
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 );
               },
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.all(8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _text,
-                    decoration: const InputDecoration(labelText: '向桌面注入文本'),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                FilledButton(
-                  onPressed: session == null
-                      ? null
-                      : () async {
-                          await ref
-                              .read(linuxBridgeProvider)
-                              .desktopType(session.id, _text.text);
-                          _text.clear();
-                        },
-                  child: const Text('发送'),
-                ),
-              ],
+          if (_mouseMode)
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+              child: Text(
+                '鼠标模式：拖动画面移动箭头 · 点按=左键 · 长按画面=右键 · 长按「鼠标」按钮退出',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 11),
+              ),
             ),
-          ),
+          if (_showKeyboard) _buildKeyboard(context),
+          _buildToolbar(context, session != null),
         ],
       ),
     );
   }
+
+  Widget _buildToolbar(BuildContext context, bool enabled) {
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: _ToolButton(
+                icon: Icons.keyboard_alt_outlined,
+                label: '键盘',
+                active: _showKeyboard,
+                enabled: enabled,
+                onTap: _toggleKeyboard,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _ToolButton(
+                icon: Icons.mouse_outlined,
+                label: '鼠标',
+                active: _mouseMode,
+                enabled: enabled,
+                onTap: () => unawaited(_enterMouseMode()),
+                onLongPress: _exitMouseMode,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _keyButton(
+    String label,
+    VoidCallback onTap, {
+    int flex = 1,
+    bool highlighted = false,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    return Expanded(
+      flex: flex,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 1.5, vertical: 1.5),
+        child: Material(
+          color: highlighted
+              ? scheme.primaryContainer
+              : scheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(6),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(6),
+            onTap: onTap,
+            child: SizedBox(
+              height: 34,
+              child: Center(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 3),
+                    child: Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: highlighted
+                            ? scheme.onPrimaryContainer
+                            : scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _charRow(String chars) => [
+    for (final c in chars.split('')) _keyButton(c, () => _onChar(c)),
+  ];
+
+  Widget _keyRow(List<Widget> children) => Padding(
+    padding: const EdgeInsets.only(bottom: 0),
+    child: Row(children: children),
+  );
+
+  Widget _buildKeyboard(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final rows = <Widget>[];
+    if (!_symbols) {
+      rows.add(_keyRow(_charRow('1234567890')));
+      rows.add(_keyRow(_charRow(_shift ? 'QWERTYUIOP' : 'qwertyuiop')));
+      rows.add(
+        _keyRow([
+          const SizedBox(width: 12),
+          ..._charRow(_shift ? 'ASDFGHJKL' : 'asdfghjkl'),
+          const SizedBox(width: 12),
+        ]),
+      );
+      rows.add(
+        _keyRow([
+          _keyButton(
+            '⇧',
+            () => setState(() => _shift = !_shift),
+            highlighted: _shift,
+          ),
+          ..._charRow(_shift ? 'ZXCVBNM' : 'zxcvbnm'),
+          _keyButton('⌫', () => _onSpecial('BackSpace')),
+        ]),
+      );
+      rows.add(
+        _keyRow([
+          _keyButton(
+            '?123',
+            () => setState(() {
+              _symbols = true;
+              _shift = false;
+            }),
+            flex: 2,
+          ),
+          _keyButton('Tab', () => _onSpecial('Tab')),
+          _keyButton('空格', _onSpace, flex: 4),
+          _keyButton('↵', () => _onSpecial('Return')),
+        ]),
+      );
+      rows.add(
+        _keyRow([
+          _keyButton('Esc', () => _onSpecial('Escape')),
+          _keyButton('←', () => _onSpecial('Left')),
+          _keyButton('↑', () => _onSpecial('Up')),
+          _keyButton('↓', () => _onSpecial('Down')),
+          _keyButton('→', () => _onSpecial('Right')),
+        ]),
+      );
+    } else {
+      rows.add(_keyRow(_charRow(r'!@#$%^&*()')));
+      rows.add(_keyRow(_charRow(r'-_=+/\|~`')));
+      rows.add(_keyRow(_charRow("[]{}:;\"'<>")));
+      rows.add(
+        _keyRow([
+          _keyButton(
+            'ABC',
+            () => setState(() => _symbols = false),
+            flex: 2,
+          ),
+          ..._charRow(',.?'),
+          _keyButton('⌫', () => _onSpecial('BackSpace')),
+        ]),
+      );
+      rows.add(
+        _keyRow([
+          _keyButton('Tab', () => _onSpecial('Tab')),
+          _keyButton('空格', _onSpace, flex: 4),
+          _keyButton('↵', () => _onSpecial('Return')),
+        ]),
+      );
+      rows.add(
+        _keyRow([
+          _keyButton('Esc', () => _onSpecial('Escape')),
+          _keyButton('←', () => _onSpecial('Left')),
+          _keyButton('↑', () => _onSpecial('Up')),
+          _keyButton('↓', () => _onSpecial('Down')),
+          _keyButton('→', () => _onSpecial('Right')),
+        ]),
+      );
+    }
+    return Container(
+      color: scheme.surfaceContainerLow,
+      padding: const EdgeInsets.fromLTRB(4, 4, 4, 2),
+      child: Column(mainAxisSize: MainAxisSize.min, children: rows),
+    );
+  }
+}
+
+class _ToolButton extends StatelessWidget {
+  const _ToolButton({
+    required this.icon,
+    required this.label,
+    required this.active,
+    required this.enabled,
+    required this.onTap,
+    this.onLongPress,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool active;
+  final bool enabled;
+  final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final bg = active ? scheme.primaryContainer : scheme.surfaceContainerHighest;
+    final fg = active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant;
+    return Material(
+      color: enabled ? bg : scheme.surfaceContainerLow,
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: enabled ? onTap : null,
+        onLongPress: enabled ? onLongPress : null,
+        child: SizedBox(
+          height: 46,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 20, color: enabled ? fg : scheme.outline),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: enabled ? fg : scheme.outline,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CursorPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final fill = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.fill;
+    final stroke = Paint()
+      ..color = Colors.black
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5;
+    final path = Path()
+      ..moveTo(2, 2)
+      ..lineTo(2, size.height - 2)
+      ..lineTo(size.width * 0.32, size.height * 0.68)
+      ..lineTo(size.width * 0.52, size.height - 2)
+      ..lineTo(size.width * 0.72, size.height * 0.9)
+      ..lineTo(size.width * 0.53, size.height * 0.6)
+      ..lineTo(size.width - 2, size.height * 0.55)
+      ..close();
+    canvas.drawPath(path, fill);
+    canvas.drawPath(path, stroke);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

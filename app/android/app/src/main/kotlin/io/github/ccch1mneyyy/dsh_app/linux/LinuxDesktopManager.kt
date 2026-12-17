@@ -1,5 +1,7 @@
 package io.github.ccch1mneyyy.dsh_app.linux
 
+import android.system.Os
+import android.system.OsConstants
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
@@ -40,7 +42,7 @@ class LinuxDesktopManager(private val sessions: LinuxSessionManager) {
         export XDG_RUNTIME_DIR=/run/user/0
         mkdir -p /run/user/0 /tmp/.X11-unix
         chmod 700 /run/user/0 2>/dev/null || true
-        rm -f /tmp/dsh-desktop-ready /tmp/xfce.log /tmp/xvfb.log /tmp/dsh-frame.jpg /tmp/.dsh-frame-next.jpg
+        rm -f /tmp/dsh-desktop-ready /tmp/xfce.log /tmp/xvfb.log /tmp/dsh-frame.jpg /tmp/.dsh-frame-next.jpg /tmp/dsh-input.fifo
         pkill -f '[s]tartxfce4' 2>/dev/null || true
         pkill -f '[x]fce4-session' 2>/dev/null || true
         pkill -f '[x]fwm4' 2>/dev/null || true
@@ -79,6 +81,16 @@ class LinuxDesktopManager(private val sessions: LinuxSessionManager) {
         $startPrelude
         if [ "${'$'}1" = "wait" ]; then
           ( $readyWatcher ) &
+          rm -f /tmp/dsh-input.fifo
+          mkfifo /tmp/dsh-input.fifo 2>/dev/null || true
+          (
+            exec 3<> /tmp/dsh-input.fifo
+            while :; do
+              if IFS= read -r line <&3; then
+                sh -c "${'$'}line" </dev/null >/dev/null 2>&1
+              fi
+            done
+          ) &
           wait
         else
           $readyWatcher
@@ -102,7 +114,7 @@ class LinuxDesktopManager(private val sessions: LinuxSessionManager) {
         pkill -f '[x]fwm4' 2>/dev/null || true
         pkill -f '[x]fce4-panel' 2>/dev/null || true
         pkill -f '[X]vfb :0' 2>/dev/null || true
-        rm -f /tmp/dsh-desktop-ready /tmp/dsh-frame.jpg /tmp/.dsh-frame-next.jpg
+        rm -f /tmp/dsh-desktop-ready /tmp/dsh-frame.jpg /tmp/.dsh-frame-next.jpg /tmp/dsh-input.fifo
         true
     """.trimIndent()
 
@@ -280,18 +292,81 @@ class LinuxDesktopManager(private val sessions: LinuxSessionManager) {
         return mapOf("ok" to true, "bytes" to file.readBytes())
     }
 
-    /** 注入一次指针点击（客体坐标）。 */
-    fun tap(session: String, x: Int, y: Int): Map<String, Any?> {
-        val cmd = "export DISPLAY=:0; xdotool mousemove --sync $x $y click 1"
-        val result = sessions.runCommand(session, cmd, 8_000L)
+    // 键盘/鼠标输入走桌面 keeper 里的 FIFO 输入循环：宿主只写 FIFO，常驻客体内 shell
+    // 依次执行 xdotool，不再每次按键/点击都重启 PRoot。FIFO 不存在或 keeper 不在时退回单次命令。
+    private val inputKeys = setOf(
+        "Return", "BackSpace", "Tab", "Escape", "Delete", "Home", "End",
+        "Up", "Down", "Left", "Right", "Page_Up", "Page_Down",
+    )
+
+    private fun writeFifo(rootfs: String, command: String): Boolean {
+        val path = File(File(rootfs), "tmp/dsh-input.fifo").path
+        if (!File(path).exists()) return false
+        return try {
+            val fd = Os.open(path, OsConstants.O_WRONLY or OsConstants.O_NONBLOCK, 0)
+            try {
+                val bytes = (command.replace("\n", " ") + "\n").toByteArray(Charsets.UTF_8)
+                var off = 0
+                while (off < bytes.size) {
+                    val n = Os.write(fd, bytes, off, bytes.size - off)
+                    if (n <= 0) break
+                    off += n
+                }
+                true
+            } finally {
+                Os.close(fd)
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun sendInput(session: String, command: String, timeoutMs: Long = 8_000L): Map<String, Any?> {
+        val rootfs = sessions.rootfsOf(session)
+        if (rootfs != null && sessions.isDetachedAlive(session) && writeFifo(rootfs, command)) {
+            return mapOf("ok" to true)
+        }
+        val result = sessions.runCommand(session, "export DISPLAY=:0; $command", timeoutMs)
         return mapOf("ok" to result["ok"], "code" to result["code"])
     }
+
+    /** 注入一次指针点击（客体坐标）。 */
+    fun tap(session: String, x: Int, y: Int): Map<String, Any?> =
+        sendInput(session, "xdotool mousemove --sync $x $y click 1")
 
     /** 注入文本输入。 */
     fun type(session: String, text: String): Map<String, Any?> {
         val escaped = text.replace("'", "'\\''")
-        val cmd = "export DISPLAY=:0; xdotool type --delay 30 '$escaped'"
-        val result = sessions.runCommand(session, cmd, 10_000L)
-        return mapOf("ok" to result["ok"], "code" to result["code"])
+        return sendInput(session, "xdotool type --delay 12 '$escaped'", 10_000L)
+    }
+
+    /** 特殊键（只允许白名单键名）。 */
+    fun key(session: String, key: String): Map<String, Any?> {
+        if (key !in inputKeys) return mapOf("ok" to false, "code" to "bad_key")
+        return sendInput(session, "xdotool key --clearmodifiers $key")
+    }
+
+    /** 鼠标相对移动（客体像素）。 */
+    fun move(session: String, dx: Int, dy: Int): Map<String, Any?> {
+        val x = dx.coerceIn(-2000, 2000)
+        val y = dy.coerceIn(-2000, 2000)
+        if (x == 0 && y == 0) return mapOf("ok" to true)
+        return sendInput(session, "xdotool mousemove_relative -- $x $y")
+    }
+
+    /** 鼠标按键，1=左键 3=右键。 */
+    fun click(session: String, button: Int): Map<String, Any?> {
+        if (button !in 1..5) return mapOf("ok" to false, "code" to "bad_button")
+        return sendInput(session, "xdotool click $button")
+    }
+
+    /** 读取当前指针位置（进入鼠标模式时用来同步屏幕上的箭头）。 */
+    fun pointer(session: String): Map<String, Any?> {
+        val result = sessions.runCommand(session, "export DISPLAY=:0; xdotool getmouselocation --shell 2>/dev/null", 8_000L)
+        val out = result["stdout"] as? String ?: ""
+        val x = Regex("X=(-?\\d+)").find(out)?.groupValues?.get(1)?.toIntOrNull()
+        val y = Regex("Y=(-?\\d+)").find(out)?.groupValues?.get(1)?.toIntOrNull()
+        if (x == null || y == null) return mapOf("ok" to false, "code" to "pointer_unknown")
+        return mapOf("ok" to true, "x" to x, "y" to y)
     }
 }

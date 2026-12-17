@@ -174,6 +174,17 @@ class LinuxPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel
                         call.argument<Number>("y")?.toInt() ?: 0,
                     )
                     "desktopType" -> desktop.type(call.argument<String>("session") ?: "", call.argument<String>("text") ?: "")
+                    "desktopKey" -> desktop.key(call.argument<String>("session") ?: "", call.argument<String>("key") ?: "")
+                    "desktopMove" -> desktop.move(
+                        call.argument<String>("session") ?: "",
+                        call.argument<Number>("dx")?.toInt() ?: 0,
+                        call.argument<Number>("dy")?.toInt() ?: 0,
+                    )
+                    "desktopClick" -> desktop.click(
+                        call.argument<String>("session") ?: "",
+                        call.argument<Number>("button")?.toInt() ?: 1,
+                    )
+                    "desktopPointer" -> desktop.pointer(call.argument<String>("session") ?: "")
                     "installBundledRootfs" -> {
                         if (installer.installed()) {
                             mapOf("ok" to true, "code" to "already_installed", "rootfs" to installer.rootfsDir.absolutePath)

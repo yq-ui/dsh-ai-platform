@@ -207,4 +207,40 @@ class LinuxBridge {
     );
     return raw ?? const {};
   }
+
+  Future<Map<Object?, Object?>> desktopKey(String session, String key) async {
+    final raw = await _methods.invokeMapMethod<Object?, Object?>(
+      'desktopKey',
+      {'session': session, 'key': key},
+    );
+    return raw ?? const {};
+  }
+
+  Future<Map<Object?, Object?>> desktopMove(
+    String session,
+    int dx,
+    int dy,
+  ) async {
+    final raw = await _methods.invokeMapMethod<Object?, Object?>(
+      'desktopMove',
+      {'session': session, 'dx': dx, 'dy': dy},
+    );
+    return raw ?? const {};
+  }
+
+  Future<Map<Object?, Object?>> desktopClick(String session, int button) async {
+    final raw = await _methods.invokeMapMethod<Object?, Object?>(
+      'desktopClick',
+      {'session': session, 'button': button},
+    );
+    return raw ?? const {};
+  }
+
+  Future<Map<Object?, Object?>> desktopPointer(String session) async {
+    final raw = await _methods.invokeMapMethod<Object?, Object?>(
+      'desktopPointer',
+      {'session': session},
+    );
+    return raw ?? const {};
+  }
 }
