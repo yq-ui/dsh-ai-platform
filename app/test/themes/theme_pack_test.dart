@@ -447,7 +447,8 @@ void main() {
     final container = ProviderContainer();
     addTearDown(container.dispose);
 
-    expect(container.read(activeThemePackProvider), isNull);
+    // No stored pack: the default glacial ink room is active.
+    expect(container.read(activeThemePackProvider), ThemePack.glacierInk);
     await container.read(appearanceProvider.notifier).selectThemePack('paper');
     expect(container.read(activeThemePackProvider), ThemePack.paper);
     expect(container.read(accentProvider).seed, const Color(0xFFA14732));
