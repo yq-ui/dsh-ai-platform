@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../linux/linux_bridge.dart';
 import '../../linux/linux_packages.dart';
 import '../../linux/linux_state.dart';
+import '../theme/app_icons.dart';
 
 /// Linux 桌面：自动准备完整版 Debian + XFCE，画面按截屏流显示；
 /// 下方提供「键盘」「鼠标」工具栏，输入经 xdotool 注入（FIFO 常驻循环，不每次重启 PRoot）。
@@ -647,7 +648,7 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> with Widget
           children: [
             Expanded(
               child: _ToolButton(
-                icon: Icons.keyboard_alt_outlined,
+                icon: AppIcons.keyboard,
                 label: '键盘',
                 active: _showKeyboard,
                 enabled: enabled,
@@ -657,7 +658,7 @@ class _LinuxDesktopPageState extends ConsumerState<LinuxDesktopPage> with Widget
             const SizedBox(width: 8),
             Expanded(
               child: _ToolButton(
-                icon: Icons.mouse_outlined,
+                icon: AppIcons.pointer,
                 label: '鼠标',
                 active: _mouseMode,
                 enabled: enabled,
