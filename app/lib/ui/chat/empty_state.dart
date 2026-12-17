@@ -434,6 +434,7 @@ class ChatEmptyState extends StatelessWidget {
       ThemeHeroStyle.whale when themeStyle.pack?.id == ThemePack.glacierInkId => WhaleGirlSprite(
         pose: WhaleGirlPose.happy,
         scale: compact ? 1.3 : 1.7,
+        animate: false,
       ),
       ThemeHeroStyle.whale => WhaleTail(
         still: true,
