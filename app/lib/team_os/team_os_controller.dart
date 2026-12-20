@@ -27,6 +27,7 @@ class _TeamTask {
 class TeamOsController extends Notifier<TeamOsState> {
   static const storageKey = 'team_os_state_v1';
   static const maxConcurrent = 4;
+  static const maxMessages = 400;
 
   final List<_TeamTask> _queue = [];
   final Set<String> _busyMembers = {};
@@ -185,7 +186,7 @@ class TeamOsController extends Notifier<TeamOsState> {
       placeholders.add(placeholder);
       tasks.add(_TeamTask(member: member, messageId: placeholder.id, text: clean, history: history));
     }
-    state = state.copyWith(messages: [...state.messages, userMessage, ...placeholders]);
+    state = state.copyWith(messages: _capped([...state.messages, userMessage, ...placeholders]));
     _schedulePersist();
     for (final task in tasks) {
       _queue.add(task);
@@ -204,6 +205,9 @@ class TeamOsController extends Notifier<TeamOsState> {
     }
     return out.toString().trim();
   }
+
+  List<TeamChatMessage> _capped(List<TeamChatMessage> messages) =>
+      messages.length <= maxMessages ? messages : messages.sublist(messages.length - maxMessages);
 
   void _drainQueue() {
     while (_active < maxConcurrent) {
@@ -427,7 +431,7 @@ class TeamOsController extends Notifier<TeamOsState> {
         else
           m,
     ];
-    state = state.copyWith(messages: next);
+    state = state.copyWith(messages: _capped(next));
   }
 
   void _finish(String messageId, String text, TeamMessageStatus status) {
