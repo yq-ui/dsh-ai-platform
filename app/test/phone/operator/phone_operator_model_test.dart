@@ -173,7 +173,7 @@ void main() {
       expect(client.closed, isTrue);
     }
   });
-  for (final api in ProviderApi.values) {
+  for (final api in ProviderApi.values.where((api) => api != ProviderApi.googleGenerativeAi)) {
     test('only the configured image model embeds a JPEG in the $api user input', () {
       final bytes = Uint8List.fromList([2, 5, 9]);
       for (final enabled in [false, true]) {
@@ -206,6 +206,7 @@ void main() {
                       'detail': 'auto',
                       'image_url': 'data:image/jpeg;base64,AgUJ',
                     },
+                    ProviderApi.googleGenerativeAi => throw StateError('unsupported'),
                   },
                 ]
               : 'current',

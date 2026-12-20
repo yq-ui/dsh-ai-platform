@@ -50,6 +50,7 @@ const _protocols = [
   PillSegment(ProviderApi.openaiCompletions, 'OpenAI'),
   PillSegment(ProviderApi.anthropicMessages, 'Anthropic'),
   PillSegment(ProviderApi.openaiResponses, 'Responses'),
+  PillSegment(ProviderApi.googleGenerativeAi, 'Gemini'),
 ];
 
 /// Pops with the provider id once saved.
@@ -246,10 +247,9 @@ class _ProviderFormPageState extends ConsumerState<ProviderFormPage> with FieldP
     final headers = _headersForRequest();
     var expectedUrl = _baseUrl.text;
     final url = _baseUrlForRequest(expectedUrl, api);
-    bool isCurrent() =>
+    bool isSameRequest() =>
         mounted &&
         identical(ref.read(providerBackendProvider), backend) &&
-        _api == api &&
         _baseUrl.text == expectedUrl &&
         normalizeProviderKey(_key.text) == key &&
         _headersSignature() == expectedHeaders;
@@ -262,7 +262,9 @@ class _ProviderFormPageState extends ConsumerState<ProviderFormPage> with FieldP
       final result = await ref
           .read(providerActionsProvider)
           .discover(api: api, baseUrl: url, apiKey: key, existingId: _editing?.id, headers: headers);
-      if (!mounted || !isCurrent()) return;
+      if (!mounted || !isSameRequest()) return;
+      // A relay that refused the chosen protocol told us which one it serves.
+      if (result.api != api) setState(() => _api = result.api);
       if (result.baseUrl != url) {
         _baseUrl.text = result.baseUrl;
         setState(() => _baseUrlNote = context.l10n.engineProviderCompletedUrl(result.baseUrl));
@@ -276,13 +278,13 @@ class _ProviderFormPageState extends ConsumerState<ProviderFormPage> with FieldP
         return;
       }
       final picked = await showModelPicker(context, candidates: result.models, added: {for (final m in _models) m.id});
-      if (picked == null || picked.isEmpty || !isCurrent()) return;
+      if (picked == null || picked.isEmpty || !isSameRequest()) return;
       setState(() {
         _models = [..._models, for (final m in picked) _withModelDefaults(m.toSpec())];
         _errors = {..._errors}..remove(_F.models);
       });
     } catch (error) {
-      if (isCurrent()) setState(() => _modelsError = describeProviderError(error));
+      if (isSameRequest()) setState(() => _modelsError = describeProviderError(error));
     } finally {
       if (mounted) setState(() => _discovering = false);
     }

@@ -520,7 +520,33 @@ void main() {
       expect(backend.calls.where((c) => c.$1 == 'discover'), hasLength(3));
     });
 
+    test('discover falls back to the protocol a relay says it serves', () async {
+      const refusal =
+          'gateway/internal: https://gw.example.com/models answered 404 {"error":{"message":"only supports the Responses API","code":"unsupported_endpoint"}}';
+      var asked = 0;
+      container = start(
+        FakeProviderBackend()
+          ..discoverFor = (url) => ++asked == 1 ? DshRemoteException('gateway/internal', refusal) : discovered,
+      );
+      final result = await container
+          .read(providerActionsProvider)
+          .discover(api: ProviderApi.openaiCompletions, baseUrl: 'https://gw.example.com', apiKey: 'sk');
+      expect(result.api, ProviderApi.openaiResponses);
+      expect(result.models, hasLength(3));
+      expect(backend.calls.where((c) => c.$1 == 'discover').map((c) => c.$2['api']), containsAll(['openai-completions', 'openai-responses']));
+    });
+
+    test('discover keeps the chosen protocol when the failure is not a protocol refusal', () async {
+      container = start(FakeProviderBackend()..discoverError = listingRefused('https://gw.example.com', 404));
+      await expectLater(
+        container.read(providerActionsProvider).discover(api: ProviderApi.openaiCompletions, baseUrl: 'https://gw.example.com'),
+        throwsA(isA<DshRemoteException>()),
+      );
+      expect(backend.calls.where((c) => c.$1 == 'discover'), hasLength(1));
+    });
+
     test('test() lists with the stored key (no apiKey sent)', () async {
+
       container = start(sampleBackend()..discoverResult = discovered);
       final gw = (await container.read(customProvidersProvider.future))!.byId('custom-mygw')!;
       expect(await container.read(providerActionsProvider).test(gw), 3);

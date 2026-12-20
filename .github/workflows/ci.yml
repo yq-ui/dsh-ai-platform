@@ -772,7 +772,11 @@ jobs:
         working-directory: app
         run: |
           flutter pub get
-          flutter test --update-goldens test/settings test/star test/shell/shell_golden_test.dart test/landscape/landscape_golden_test.dart test/whale_island/whale_island_golden_test.dart test/chat/model_sheet_test.dart test/chat/chat_features_test.dart test/chat/plus_panel_test.dart test/agents/team_page_test.dart
+          flutter test --update-goldens \
+            test/settings test/star test/shell test/landscape test/whale_island \
+            test/chat test/agents test/drawer test/features test/integration \
+            test/media test/onboarding test/performance test/plugins test/providers \
+            test/remote test/session test/wallpaper test/workspace
       - name: bundle changed goldens
         run: |
           git diff --name-only -- 'app/test/**/goldens/*.png' > /tmp/goldens.list

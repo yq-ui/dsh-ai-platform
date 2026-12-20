@@ -62,6 +62,7 @@ final class PhoneOperatorModel {
           'detail': 'auto',
           'image_url': 'data:image/jpeg;base64,$data',
         },
+        ProviderApi.googleGenerativeAi => throw const PhoneOperatorModelError('unsupported_protocol'),
       },
     ];
   }
@@ -102,6 +103,7 @@ final class PhoneOperatorModel {
       ...thinkingOptions,
       'stream': true,
     },
+    ProviderApi.googleGenerativeAi => throw const PhoneOperatorModelError('unsupported_protocol'),
   };
 }
 
@@ -363,6 +365,7 @@ final class _PhoneOperatorWire {
       ProviderApi.anthropicMessages => _messages(raw),
       ProviderApi.openaiCompletions => _completions(raw),
       ProviderApi.openaiResponses => _responses(raw),
+      ProviderApi.googleGenerativeAi => throw const PhoneOperatorModelError('unsupported_protocol'),
     };
   }
 

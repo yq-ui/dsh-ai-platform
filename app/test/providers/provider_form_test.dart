@@ -880,14 +880,16 @@ void main() {
           expect(card.right - rect.right, moreOrLessEquals(SettingsMetrics.inset, epsilon: tol));
         }
 
-        // The protocol capsule's three segments are equal and fit unscaled.
+        // The protocol capsule's segments are equal and fit unscaled.
+        const protocolLabels = ['OpenAI', 'Anthropic', 'Responses', 'Gemini'];
         final segments = [
-          for (final label in ['OpenAI', 'Anthropic', 'Responses'])
+          for (final label in protocolLabels)
             tester.getRect(find.ancestor(of: find.text(label), matching: find.byType(Expanded)).first),
         ];
-        expect(segments[0].width, moreOrLessEquals(segments[1].width, epsilon: tol));
-        expect(segments[1].width, moreOrLessEquals(segments[2].width, epsilon: tol));
-        for (final label in ['OpenAI', 'Anthropic', 'Responses']) {
+        for (var i = 1; i < segments.length; i += 1) {
+          expect(segments[i].width, moreOrLessEquals(segments[0].width, epsilon: tol));
+        }
+        for (final label in protocolLabels) {
           final fitted = find.ancestor(of: find.text(label), matching: find.byType(FittedBox)).first;
           final inner = tester.getSize(find.text(label));
           // One line always; at the default size nothing is shrunk to fit.

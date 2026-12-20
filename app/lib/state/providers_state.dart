@@ -40,10 +40,24 @@ bool isSubscriptionRoute(ProviderProfile profile) =>
     Subscription.fromWire(profile.route) != null && (profile.apiKeyEnv == null || profile.apiKeyEnv!.isEmpty);
 
 /// 协议在界面上的名字。
+/// Whether a discovery failure means the relay refuses this wire protocol
+/// rather than the URL or the key. Relays word it as 404/400
+/// `unsupported_endpoint`, or spell out the protocol they do serve.
+bool relayProtocolMismatch(String message) {
+  if (RegExp(r'unsupported[_-]?endpoint', caseSensitive: false).hasMatch(message)) return true;
+  if (RegExp(r'only supports? (the )?(responses|chat completions|messages|anthropic|gemini)', caseSensitive: false)
+      .hasMatch(message)) {
+    return true;
+  }
+  if (RegExp(r'wire_api', caseSensitive: false).hasMatch(message)) return true;
+  return RegExp(r'(responses|chat completions) (api|interface) (is )?required', caseSensitive: false).hasMatch(message);
+}
+
 String protocolLabel(ProviderApi api) => switch (api) {
   ProviderApi.openaiCompletions => appL10n.stateProviderOpenAi,
   ProviderApi.anthropicMessages => appL10n.stateProviderAnthropic,
   ProviderApi.openaiResponses => 'Responses',
+  ProviderApi.googleGenerativeAi => 'Gemini',
 };
 
 /// A custom provider (自定义渠道) as the app shows it: one `llm-pi-ai` route
@@ -267,6 +281,7 @@ String normalizeBaseUrl(String raw, ProviderApi api) {
     ProviderApi.openaiCompletions => r'/chat/completions$',
     ProviderApi.openaiResponses => r'/responses$',
     ProviderApi.anthropicMessages => r'/(?:v1/)?messages$',
+    ProviderApi.googleGenerativeAi => r'/models$',
   };
   final endpoint = RegExp(pattern, caseSensitive: false).firstMatch(uri.path)?.group(0);
   // Match the path, never the authority; retain the original escaped prefix.
@@ -544,10 +559,12 @@ class ProviderActions {
 
   ProvidersSnapshot? get _snapshot => _ref.read(customProvidersProvider).value;
 
-  /// Asks the endpoint for its models. An OpenAI-style Base URL without a
-  /// path that answers 404 is tried once more with `/v1` appended; the URL
-  /// that worked comes back with the models.
-  Future<({List<DiscoveredModel> models, String baseUrl})> discover({
+  /// Asks the endpoint for its models. A relay that only serves another wire
+  /// protocol answers 404 `unsupported_endpoint` (or says so in its body); the
+  /// other protocols are then tried in turn and the one that answered comes
+  /// back with the URL. An OpenAI-style Base URL without a path that answers
+  /// 404 is also tried once more with `/v1` appended.
+  Future<({List<DiscoveredModel> models, String baseUrl, ProviderApi api})> discover({
     required ProviderApi api,
     required String baseUrl,
     String apiKey = '',
@@ -555,26 +572,44 @@ class ProviderActions {
     Map<String, String>? headers,
   }) async {
     final backend = _backend;
-    Future<List<DiscoveredModel>> ask(String url) => backend.discover(
+    Future<List<DiscoveredModel>> ask(ProviderApi protocol, String url) => backend.discover(
       provider: existingId,
       baseUrl: url,
-      api: api,
+      api: protocol,
       apiKey: apiKey.isEmpty ? null : apiKey,
       headers: headers,
     );
-    try {
-      return (models: await ask(baseUrl), baseUrl: baseUrl);
-    } on DshRemoteException catch (error) {
-      final uri = Uri.tryParse(baseUrl);
-      final bare = uri != null && (uri.path.isEmpty || uri.path == '/');
-      final notFound = RegExp(r'answered 404').hasMatch(error.message);
-      if (api == ProviderApi.anthropicMessages || !bare || !notFound) rethrow;
-      final withV1 = '$baseUrl/v1';
+    Future<({List<DiscoveredModel> models, String baseUrl})> one(ProviderApi protocol, String url) async {
       try {
-        return (models: await ask(withV1), baseUrl: withV1);
-      } catch (_) {
-        throw error;
+        return (models: await ask(protocol, url), baseUrl: url);
+      } on DshRemoteException catch (error) {
+        final uri = Uri.tryParse(url);
+        final bare = uri != null && (uri.path.isEmpty || uri.path == '/');
+        final notFound = RegExp(r'answered 404').hasMatch(error.message);
+        if (protocol == ProviderApi.anthropicMessages || !bare || !notFound) rethrow;
+        final withV1 = '$url/v1';
+        try {
+          return (models: await ask(protocol, withV1), baseUrl: withV1);
+        } catch (_) {
+          throw error;
+        }
       }
+    }
+    try {
+      final answer = await one(api, baseUrl);
+      return (models: answer.models, baseUrl: answer.baseUrl, api: api);
+    } on DshRemoteException catch (error) {
+      if (!relayProtocolMismatch(error.message)) rethrow;
+      for (final protocol in ProviderApi.values) {
+        if (protocol == api) continue;
+        try {
+          final answer = await one(protocol, baseUrl);
+          return (models: answer.models, baseUrl: answer.baseUrl, api: protocol);
+        } on DshRemoteException {
+          continue;
+        }
+      }
+      rethrow;
     }
   }
 
