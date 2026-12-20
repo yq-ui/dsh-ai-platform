@@ -159,7 +159,7 @@ class TeamOsController extends Notifier<TeamOsState> {
         ? clean
         : '【从普通会话带入的上下文】\n$importedContext\n\n【群聊指令】\n$clean';
     final now = DateTime.now();
-    final userMessage = TeamMessage(
+    final userMessage = TeamChatMessage(
       id: newTeamId('msg'),
       senderId: 'user',
       senderName: '我',
@@ -168,10 +168,10 @@ class TeamOsController extends Notifier<TeamOsState> {
       createdAt: now,
       role: TeamRole.lead,
     );
-    final placeholders = <TeamMessage>[];
+    final placeholders = <TeamChatMessage>[];
     final tasks = <_TeamTask>[];
     for (final member in targets) {
-      final placeholder = TeamMessage(
+      final placeholder = TeamChatMessage(
         id: newTeamId('msg'),
         senderId: member.id,
         senderName: member.name,
@@ -193,7 +193,7 @@ class TeamOsController extends Notifier<TeamOsState> {
     _drainQueue();
   }
 
-  String _recentHistory(List<TeamMessage> messages) {
+  String _recentHistory(List<TeamChatMessage> messages) {
     final rows = messages.where((m) => m.text.trim().isNotEmpty).toList();
     final tail = rows.length > 10 ? rows.sublist(rows.length - 10) : rows;
     final out = StringBuffer();
@@ -285,7 +285,21 @@ class TeamOsController extends Notifier<TeamOsState> {
 
   Future<void> _applyBinding(DshClient client, String sessionId, TeamMemberSpec member) async {
     final binding = member.binding;
-    if (binding == null) return;
+    if (binding == null) {
+      // “Follow host default” must not silently keep a previously bound
+      // vendor model on the member's session.
+      final catalog = await client.listModels();
+      final fallback = catalog.defaultSelection;
+      if (fallback != null) {
+        await client.setModel(
+          sessionId,
+          provider: fallback.provider,
+          model: fallback.model,
+          reasoningEffort: fallback.reasoningEffort,
+        );
+      }
+      return;
+    }
     await client.setModel(
       sessionId,
       provider: binding.provider,
@@ -398,7 +412,7 @@ class TeamOsController extends Notifier<TeamOsState> {
     final next = [
       for (final m in state.messages)
         if (m.id == messageId)
-          TeamMessage(
+          TeamChatMessage(
             id: m.id,
             senderId: m.senderId,
             senderName: m.senderName,
