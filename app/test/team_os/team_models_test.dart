@@ -88,4 +88,15 @@ void main() {
     expect(restored.messages.last.status, TeamMessageStatus.failed);
     expect(restored.messages.last.text, contains('已中断'));
   });
+
+  test('old fixed-prompt member sessions are dropped once on schema upgrade', () {
+    final restored = TeamOsState.fromJson({
+      'schema': 1,
+      'members': [for (final m in defaultTeamMembers()) m.toJson()],
+      'messages': const <Object?>[],
+      'sessions': {'gpt': 'old-fixed-prompt-session'},
+    });
+    expect(restored, isNotNull);
+    expect(restored!.memberSessions, isEmpty);
+  });
 }
