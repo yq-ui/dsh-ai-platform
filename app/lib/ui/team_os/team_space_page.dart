@@ -11,6 +11,7 @@ import '../../state/chat_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/models_state.dart';
 import '../../state/sessions_state.dart';
+import '../../state/session_modes.dart';
 import '../../team_os/brain_modes.dart';
 import '../../team_os/team_models.dart';
 import '../../team_os/team_os_controller.dart';
@@ -299,7 +300,7 @@ class _TeamHeader extends StatelessWidget {
                   Text(
                     running > 0
                         ? '${state.enabled.length} 位成员 · $running 个任务运行中'
-                        : '${state.enabled.length} 位成员 · 模型可自由绑定',
+                        : '${state.enabled.length} 位成员 · 角色卡提示词与主聊天一致',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
@@ -369,7 +370,7 @@ class _TeamEmpty extends StatelessWidget {
         Text('和你的 AI 团队一起做事', textAlign: TextAlign.center, style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
         const SizedBox(height: 8),
         Text(
-          '群主 Claude 负责统筹；用 @ 直接点名成员，消息会发送到该成员自己的真实 DSH 会话。成员名称只是身份，不绑定任何模型厂商。',
+          '群主 Claude 负责统筹；用 @ 直接点名成员，消息会发送到该成员自己的真实 DSH 会话。每个会话都用与主聊天相同的角色卡系统提示词；成员名称只是身份，不绑定任何模型厂商。',
           textAlign: TextAlign.center,
           style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant, height: 1.5),
         ),
@@ -869,7 +870,7 @@ class _MemberGroup extends StatelessWidget {
                             const SizedBox(height: 2),
                             Text('${m.title} · ${m.mode.name}', maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
                             const SizedBox(height: 2),
-                            Text(m.binding == null ? '模型：跟随主机默认' : '模型：${m.binding!.provider}/${m.binding!.model}', maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant)),
+                            Text(m.binding == null ? '模型：跟随主聊天' : '模型：${m.binding!.provider}/${m.binding!.model}', maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant)),
                           ],
                         ),
                       ),
@@ -981,6 +982,8 @@ class _MemberEditorSheetState extends ConsumerState<_MemberEditorSheet> {
       return const SizedBox(height: 220, child: Center(child: Text('该成员已不存在。')));
     }
     final catalog = ref.watch(modelCatalogProvider);
+    final currentChat = ref.watch(currentSessionProvider);
+    final mainPreset = currentChat == null ? null : ref.watch(sessionModesProvider(currentChat)).agentPreset;
     final height = MediaQuery.sizeOf(context).height * 0.92;
     return SizedBox(
       height: height,
@@ -1002,7 +1005,14 @@ class _MemberEditorSheetState extends ConsumerState<_MemberEditorSheet> {
                   child: FilledButton.tonal(onPressed: _saveText, child: const Text('保存身份信息')),
                 ),
                 const SizedBox(height: 14),
-                Text('大脑工作模式', style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+                Text('系统提示词来源', style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 4),
+                Text(
+                  '完全跟随主聊天：Role Card / Agent preset = ${mainPreset ?? '主机默认预设'}。团队不额外注入成员身份、群聊上下文或模式提示词。',
+                  style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant, height: 1.45),
+                ),
+                const SizedBox(height: 14),
+                Text('团队分工标签（不参与提示词）', style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
                 const SizedBox(height: 6),
                 DropdownButtonFormField<String>(
                   key: ValueKey('team-mode-${member.id}-${member.modeId}'),
@@ -1019,18 +1029,16 @@ class _MemberEditorSheetState extends ConsumerState<_MemberEditorSheet> {
                 ),
                 const SizedBox(height: 6),
                 Text(member.mode.summary, style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
-                if (member.mode.stages.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Text('执行阶段：${member.mode.stages.map((s) => s.label).join(' → ')}', style: theme.textTheme.labelSmall?.copyWith(color: scheme.primary)),
-                ],
+                const SizedBox(height: 4),
+                Text('只用于团队内部分工与展示，不会修改角色卡提示词。', style: theme.textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant)),
                 const SizedBox(height: 18),
                 Text('模型绑定（与名称解耦）', style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
                 const SizedBox(height: 4),
                 Text('名称只是身份；这里选择真正调用的供应商和模型。更换模型不会改变成员 ID、记忆、工作模式或群聊记录。', style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant, height: 1.45)),
                 const SizedBox(height: 8),
                 _ModelChoice(
-                  title: '跟随当前主机默认模型',
-                  subtitle: '不在该成员会话上强制选择模型',
+                  title: '跟随主聊天当前模型',
+                  subtitle: '未单独绑定时，与主聊天当前会话使用同一模型',
                   selected: member.binding == null,
                   onTap: () => ref.read(teamOsProvider.notifier).setModelBinding(member.id, null),
                 ),
