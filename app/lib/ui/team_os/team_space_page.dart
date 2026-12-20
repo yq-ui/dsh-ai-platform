@@ -7,13 +7,13 @@ import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../state/chat_state.dart';
-import '../state/connection_state.dart';
-import '../state/models_state.dart';
-import '../state/sessions_state.dart';
-import 'brain_modes.dart';
-import 'team_models.dart';
-import 'team_os_controller.dart';
+import '../../state/chat_state.dart';
+import '../../state/connection_state.dart';
+import '../../state/models_state.dart';
+import '../../state/sessions_state.dart';
+import '../../team_os/brain_modes.dart';
+import '../../team_os/team_models.dart';
+import '../../team_os/team_os_controller.dart';
 import '../common/app_sheet.dart';
 import '../common/sheet_title_bar.dart';
 import '../theme/app_icons.dart';
@@ -193,7 +193,9 @@ class _TeamSpacePageState extends ConsumerState<TeamSpacePage> {
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
     return Scaffold(
       backgroundColor: Colors.transparent,
-      resizeToAvoidBottomInset: true,
+      // The outer shell does not resize (its chat draws above the keyboard);
+      // the composer adds the keyboard inset itself below.
+      resizeToAvoidBottomInset: false,
       body: SafeArea(
         bottom: false,
         child: Column(
@@ -1142,6 +1144,7 @@ class _MemberAvatar extends StatelessWidget {
       decoration: BoxDecoration(color: color.withValues(alpha: 0.16), shape: BoxShape.circle, border: Border.all(color: color.withValues(alpha: 0.38))),
       child: Text(letter, style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: size * 0.42)),
     );
+  }
 }
 
 Color _memberColor(String id, ColorScheme scheme) {
