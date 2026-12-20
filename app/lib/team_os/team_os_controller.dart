@@ -352,14 +352,21 @@ class TeamOsController extends Notifier<TeamOsState> {
     ).listen(
       (event) {
         if (event is SessionSnapshotEvent) {
-          initialCursor = event.cursor;
-          seenSnapshot = true;
+          final first = !seenSnapshot;
+          if (first) {
+            initialCursor = event.cursor;
+            seenSnapshot = true;
+          }
           transcript.apply(event);
-          skipEnds = transcript.running ? 1 : 0;
-          if (!snapshotReady.isCompleted) snapshotReady.complete();
+          if (first) {
+            skipEnds = transcript.running ? 1 : 0;
+            snapshotReady.complete();
+          }
           return;
         }
         if (event is ConnectionStateEvent) return;
+        // Events before the first snapshot have no owned cursor yet.
+        if (!seenSnapshot) return;
         transcript.apply(event);
         if (event is TurnEndedEvent && event.seq > initialCursor) {
           if (skipEnds > 0) {
@@ -380,10 +387,10 @@ class TeamOsController extends Notifier<TeamOsState> {
       },
     );
     try {
-      await snapshotReady.future.timeout(const Duration(seconds: 8), onTimeout: () {});
-      if (!seenSnapshot) {
-        // The host may be an older version without a snapshot frame.
-      }
+      await snapshotReady.future.timeout(
+        const Duration(seconds: 30),
+        onTimeout: () => throw TimeoutException('成员会话同步超时，请检查主控连接'),
+      );
       final requestId = newTeamId('team-prompt');
       await client.prompt(sessionId, prompt, requestId: requestId);
       return await done.future.timeout(
