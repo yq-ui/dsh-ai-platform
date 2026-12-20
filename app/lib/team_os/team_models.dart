@@ -201,6 +201,11 @@ class TeamChatMessage {
 }
 
 class TeamOsState {
+  /// Bumped when the member-session contract changes. Schema 2 moves every
+  /// member onto a session created with the main chat's own agent preset, so
+  /// sessions created by the old fixed-prompt build are not reused.
+  static const sessionSchema = 2;
+
   const TeamOsState({
     required this.members,
     this.messages = const [],
@@ -237,7 +242,7 @@ class TeamOsState {
   );
 
   Map<String, Object?> toJson() => {
-    'schema': 1,
+    'schema': sessionSchema,
     'members': [for (final m in members) m.toJson()],
     'messages': [for (final m in messages) m.toJson()],
     'sessions': memberSessions,
@@ -249,7 +254,7 @@ class TeamOsState {
     final members = stored.isNotEmpty ? stored : defaultTeamMembers();
     final messages = [for (final e in (raw['messages'] as List? ?? const [])) ?TeamChatMessage.fromJson(e)];
     final sessions = <String, String>{};
-    if (raw['sessions'] is Map) {
+    if (raw['schema'] == sessionSchema && raw['sessions'] is Map) {
       for (final entry in (raw['sessions'] as Map).entries) {
         if (entry.key is String && entry.value is String) sessions[entry.key as String] = entry.value as String;
       }
