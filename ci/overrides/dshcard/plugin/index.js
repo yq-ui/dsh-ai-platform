@@ -1419,15 +1419,21 @@ function startUi() {
       send(404, 'text/plain; charset=utf-8', 'not found');
     } catch (e) { send(500, 'text/plain; charset=utf-8', 'error: ' + e.message); }
   });
-  let uiRetry = 0;
+  // 端口被上一代实例占着时换号，不再死磕同一个端口刷错误日志。
+  let uiPort = UI_PORT;
+  let uiTries = 0;
+  const uiRetryMax = Math.max(1, Number(env('DSHCARD_UI_TRIES', '12')));
   server.on('error', e => {
-    log('ui server error', e && (e.code || e.message));
-    if (e && e.code === 'EADDRINUSE' && uiRetry < 8) {
-      uiRetry++;
-      setTimeout(() => { try { server.listen(UI_PORT, '127.0.0.1'); } catch (e2) { log('ui retry throw', e2 && e2.message); } }, 1200 * uiRetry);
-    }
+    const code = e && e.code;
+    if (code !== 'EADDRINUSE' && code !== 'EACCES') { log('ui server error', code || (e && e.message)); return; }
+    if (uiTries >= uiRetryMax) { log('ui port exhausted at ' + uiPort); try { server.close(); } catch {} return; }
+    uiTries++;
+    uiPort = UI_PORT + uiTries;
+    log('ui port busy, trying ' + uiPort);
+    setTimeout(() => { try { server.listen(uiPort, '127.0.0.1'); } catch (e2) { log('ui retry throw', e2 && e2.message); } }, 300);
   });
-  server.listen(UI_PORT, '127.0.0.1', () => log('UI http://127.0.0.1:' + UI_PORT));
+  server.on('listening', () => log('UI http://127.0.0.1:' + uiPort));
+  try { server.listen(uiPort, '127.0.0.1'); } catch (e) { log('ui listen throw', e && e.message); }
   uiServer = server;
 }
 
