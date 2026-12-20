@@ -334,6 +334,9 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
       });
     }
     final chat = widget.chatBuilder?.call(_onMenu) ?? ChatScreen(onOpenDrawer: _onMenu, backdrop: false);
+    // The bar sits in Scaffold.bottomNavigationBar; hiding it while the IME is
+    // up avoids reserving an extra strip above the chat composer.
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 120;
     final spaces = IndexedStack(
       index: _space,
       children: [
@@ -379,7 +382,7 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
                   backgroundColor: Colors.transparent,
                   // The chat screen handles the keyboard itself.
                   resizeToAvoidBottomInset: false,
-                  bottomNavigationBar: ListenableBuilder(
+                  bottomNavigationBar: keyboardOpen ? null : ListenableBuilder(
                     listenable: openSignals,
                     builder: (context, child) => IgnorePointer(
                       ignoring: _drawerOpen.value || _quickPanelOpen.value,
