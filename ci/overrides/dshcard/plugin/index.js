@@ -829,9 +829,14 @@ function legacyCardInHistory(agent) {
   return false;
 }
 
+// 线级注入只有在真的拦到过一次请求之后才算接管；否则 section 继续兜底，
+// 保证任何 provider 适配器都不会让角色卡凭空消失。
+function wireTakeover() {
+  return wireEnabled && (wireStats.injected + wireStats.present) > 0;
+}
+
 function rolePromptText(agent) {
-  // 线级注入（wire）已经是主通道，此时 section 留空，避免同一张卡进两份。
-  if (wireEnabled) return '';
+  if (wireTakeover()) return '';
   // 老会话的兼容副本已经在历史中；同一角色由它承载，避免再追加一份全文。
   return legacyCardInHistory(agent) ? '' : activeCardText();
 }
@@ -1450,18 +1455,22 @@ export function apply(ctx) {
   } catch (e) { log('start failed', e && e.message); }
   try {
     ctx.inject(['commands'], (owner) => {
-      owner.commands.register({
-        definitionId: 'dshcard',
-        name: 'card',
-        description: '角色卡：list / use <名字> / import <路径> / off / verify',
-        handler: async (invocation) => {
-          try { return { kind: 'success', text: await handleCommand(invocation && invocation.rawInput) }; }
-          catch (e) { return { kind: 'error', text: '角色卡出错：' + (e && e.message) }; }
-        }
-      });
-      log('command /card registered');
+      try {
+        const table = owner && owner.commands;
+        if (!table || typeof table.register !== 'function') { log('commands service unavailable'); return; }
+        table.register({
+          definitionId: 'dshcard',
+          name: 'card',
+          description: '角色卡：list / use <名字> / import <路径> / off / verify / wire',
+          handler: async (invocation) => {
+            try { return { kind: 'success', text: await handleCommand(invocation && invocation.rawInput) }; }
+            catch (e) { return { kind: 'error', text: '角色卡出错：' + (e && e.message) }; }
+          }
+        });
+        log('command /card registered');
+      } catch (e) { log('command register failed', e && e.message); }
     });
-  } catch (e) { log('command register failed', e && e.message); }
+  } catch (e) { log('command inject failed', e && e.message); }
   try { startUi(); } catch (e) { log('ui start failed', e && e.message); }
   if (ctx && ctx.effect) { try { ctx.effect(() => () => { if (timer) clearInterval(timer); try { uiServer && uiServer.close(); } catch {} }); } catch {} }
 }
