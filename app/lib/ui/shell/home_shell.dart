@@ -45,6 +45,8 @@ import '../share_code/share_code_host.dart';
 import '../tavern/tavern_intake.dart';
 import '../star/star_prompt_host.dart';
 import '../theme/theme.dart';
+import '../theme/app_icons.dart';
+import '../team_os/team_space_page.dart';
 import '../../custom_build.dart';
 import '../../linux/linux_state.dart';
 import '../update/update_launch_check.dart';
@@ -90,6 +92,14 @@ class HomeShell extends ConsumerStatefulWidget {
 }
 
 class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateMixin {
+  /// 0 = ordinary chat, 1 = Agent Team workspace. Both stay mounted so a
+  /// running task keeps streaming when the person switches spaces.
+  int _space = 0;
+
+  /// Built on first visit, then kept mounted with the chat so switching back
+  /// and forth never drops an in-flight team task.
+  bool _teamVisited = false;
+
   late final AnimationController _drawer = AnimationController(
     vsync: this,
     duration: AppMotion.emphasized,
@@ -324,6 +334,17 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
       });
     }
     final chat = widget.chatBuilder?.call(_onMenu) ?? ChatScreen(onOpenDrawer: _onMenu, backdrop: false);
+    final spaces = IndexedStack(
+      index: _space,
+      children: [
+        RawGestureDetector(
+          behavior: HitTestBehavior.translucent,
+          gestures: {if (!sidebar) ..._drawerGestures, if (quickPanelOn) ..._quickPanelGestures},
+          child: chat,
+        ),
+        _teamVisited ? const TeamSpacePage() : const SizedBox.shrink(),
+      ],
+    );
     // The floating pet outside the app hears every pet state.
     ref.listen<void>(petOverlayBridgeProvider, (_, _) {});
     final openSignals = Listenable.merge([_drawerOpen, _quickPanelOpen]);
@@ -358,6 +379,26 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
                   backgroundColor: Colors.transparent,
                   // The chat screen handles the keyboard itself.
                   resizeToAvoidBottomInset: false,
+                  bottomNavigationBar: ListenableBuilder(
+                    listenable: openSignals,
+                    builder: (context, child) => IgnorePointer(
+                      ignoring: _drawerOpen.value || _quickPanelOpen.value,
+                      child: Opacity(opacity: _drawerOpen.value || _quickPanelOpen.value ? 0 : 1, child: child),
+                    ),
+                    child: _SpaceNavigation(
+                      index: _space,
+                      onChanged: (index) {
+                        if (index == _space) return;
+                        FocusManager.instance.primaryFocus?.unfocus();
+                        _closeDrawer();
+                        _closeQuickPanel();
+                        setState(() {
+                          _space = index;
+                          if (index == 1) _teamVisited = true;
+                        });
+                      },
+                    ),
+                  ),
                   body: Stack(
                     fit: StackFit.expand,
                     children: [
@@ -411,15 +452,7 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
                             layout: layout,
                             // Stored choices arriving at launch snap into place.
                             animate: prefs.loaded,
-                            body: RawGestureDetector(
-                              // translucent: join the hit chain without swallowing taps
-                              // meant for the chat; wraps the whole chat column so empty
-                              // areas still drag. Not 对话详情 beside it: its tabs swipe.
-                              // No drawer to pull while the sidebar shows.
-                              behavior: HitTestBehavior.translucent,
-                              gestures: {if (!sidebar) ..._drawerGestures, if (quickPanelOn) ..._quickPanelGestures},
-                              child: chat,
-                            ),
+                            body: spaces,
                             sidebar: SessionsDrawer(
                               key: const ValueKey('persistent-sidebar'),
                               // It stays: picking a conversation just shows it.
@@ -485,6 +518,113 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
                   ),
                 ),
               ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SpaceNavigation extends StatelessWidget {
+  const _SpaceNavigation({required this.index, required this.onChanged});
+
+  final int index;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: scheme.surface.withValues(alpha: 0.9),
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.6)),
+            boxShadow: [
+              BoxShadow(color: scheme.shadow.withValues(alpha: 0.12), blurRadius: 18, offset: const Offset(0, 6)),
+            ],
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: _SpaceTab(
+                    key: const ValueKey('space-chat'),
+                    icon: AppIcons.chat,
+                    label: '聊天',
+                    selected: index == 0,
+                    onTap: () => onChanged(0),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: _SpaceTab(
+                    key: const ValueKey('space-team'),
+                    icon: AppIcons.team,
+                    label: 'Agent Team',
+                    selected: index == 1,
+                    onTap: () => onChanged(1),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SpaceTab extends StatelessWidget {
+  const _SpaceTab({super.key, required this.icon, required this.label, required this.selected, required this.onTap});
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            height: 44,
+            decoration: BoxDecoration(
+              color: selected ? scheme.primaryContainer : Colors.transparent,
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon, size: 19, color: selected ? scheme.primary : scheme.onSurfaceVariant),
+                const SizedBox(width: 7),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      color: selected ? scheme.primary : scheme.onSurfaceVariant,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
