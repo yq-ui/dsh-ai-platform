@@ -1,10 +1,13 @@
 // dshcard — 角色卡插件（引擎内运行，不需要 APK、不需要 root）
-// 定位：角色卡是唯一权威。一张卡应用后，AGENTS.md / 伙伴人设 / 预设 prefix / bridge 补丁 四处同步，
-// 之后每轮 tick 校验，被人改掉就自动改回来。清卡时四处一起还原到「第一张卡应用之前」的原样。
+// 定位：角色卡是唯一权威。
+// 主通道：llm/stream 线级注入 —— 角色卡直接拼进发往模型接口的 system，官方直连与任何中转站
+//         走的是同一个 GenerateOptions，因此两边吃到同一份系统提示（不依赖某个 provider 适配器）。
+// 辅通道：systemPrompt section（每个会话提交一次）、伙伴人设文件、bridge 补丁；老通道保留兼容。
+// 之后每轮 tick 校验，被人改掉就自动改回来。清卡时各路一起还原到「第一张卡应用之前」的原样。
 //
-// 投放：把 TXT / MD / JSON / ZIP 丢进 /sdcard/Download/角色卡/ ，2 秒内自动导入并生效
+// 投放：把 TXT / MD / JSON / XML / ZIP 丢进 /sdcard/Download/角色卡/ ，2 秒内自动导入并生效
 // 清除：放一个空的 _clear 文件
-// 命令：/card list | use <名字> | import <路径> | off | verify | status
+// 命令：/card list | use <名字> | import <路径> | off | verify | status | wire [on|off]
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
@@ -44,7 +47,16 @@ const SWITCHER_END = '<!-- DSH-PROMPT-SWITCHER:END -->';
 const LIMIT_MARKER = '/* DSHCARD_LIMIT_V1 */';
 const PERSONA_MARKER = '/* DSHCARD_PERSONA_V1 */';
 
-const log = (...a) => { try { console.log('[dshcard]', ...a); } catch {} };
+const LOG_FILE = path.join(ROOT, 'plugin.log');
+const log = (...a) => {
+  try { console.log('[dshcard]', ...a); } catch {}
+  try {
+    const line = '[' + new Date().toISOString() + '] ' + a.map(x => (typeof x === 'string' ? x : (() => { try { return JSON.stringify(x); } catch { return String(x); } })())).join(' ') + '\n';
+    fs.mkdirSync(path.dirname(LOG_FILE), { recursive: true });
+    try { if (fs.statSync(LOG_FILE).size > 256 * 1024) fs.rmSync(LOG_FILE, { force: true }); } catch {}
+    fs.appendFileSync(LOG_FILE, line);
+  } catch {}
+};
 const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
 const exists = (f) => { try { return fs.existsSync(f); } catch { return false; } };
 const write = (f, s) => { fs.mkdirSync(path.dirname(f), { recursive: true }); const t = f + '.tmp-' + process.pid; fs.writeFileSync(t, s, 'utf8'); fs.renameSync(t, f); };
@@ -400,7 +412,7 @@ export function verifyChannels(activeName, text) {
     return { dir, ok: limitsOk && personaOk };
   });
   const ok = agents.every(x => x.ok) && persona.ok && preset.every(x => x.ok) && js.every(x => x.ok);
-  return { ok, agents, persona, preset, js };
+  return { ok, agents, persona, preset, js, wire: wireStatus() };
 }
 
 // ---- 应用 / 清除 ----
@@ -444,6 +456,210 @@ function parseJsonCard(raw) {
   if (!text) throw new Error('JSON 没有可用字段');
   return [{ name: nm, text }];
 }
+// ---- XML 角色卡：<character>/<card>/任意自定义标签，属性、CDATA、嵌套、实体都能吃 ----
+const XML_ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0' };
+const XML_IGNORE = new Set(['character', 'characters', 'card', 'character_card', 'charactercard',
+  'chara_card_v2', 'chara_card_v3', 'root', 'data', 'document', 'xml', 'spec', 'spec_version',
+  'meta', 'config', 'settings', 'header', 'formats', 'extensions', 'tags', 'creator',
+  'creator_notes', 'create_date', 'avatar', 'talkativeness', 'fav', 'sheet']);
+const XML_FIELD_LIST = [
+  ['name', ['name', 'char_name', 'charactername', 'card_name', '角色名', '角色名称', '姓名', '名字', '名称']],
+  ['description', ['description', 'desc', '设定', '描述', '人物设定', '角色设定', '角色描述', '人设', '简介', '背景', '故事背景']],
+  ['personality', ['personality', '性格', '人物性格', '性情']],
+  ['scenario', ['scenario', '场景', '情景', '当前场景', '背景场景']],
+  ['world', ['world', 'lore', '世界观', '世界设定', '背景设定']],
+  ['system_prompt', ['system_prompt', 'system', 'systemprompt', 'instruction', 'instructions', '指令', '系统提示', '系统提示词', '系统指令']],
+  ['post_history_instructions', ['post_history_instructions', 'posthistoryinstructions', 'jailbreak', '补充指令', '后置指令', '历史后指令']],
+  ['first_mes', ['first_mes', 'first_message', 'firstmessage', 'greeting', 'opening', '开场白', '开场', '问候语', '第一句话', '初始对话']],
+  ['mes_example', ['mes_example', 'mesexample', 'example_dialogue', 'exampledialogue', 'examples', '示例对话', '对话示例', '样例对话', '对话范例']],
+  ['alternate_greetings', ['alternate_greetings', 'alternategreetings', 'alternate_greeting', '备用开场白', '备用问候', '备用开场']],
+  ['extra', ['content', 'prompt', 'text', 'persona', 'extra', '补充设定', '正文', '内容', '额外设定']],
+];
+const XML_ALIAS = new Map();
+for (const [canon, list] of XML_FIELD_LIST) for (const a of list) XML_ALIAS.set(a, canon);
+const xmlCanon = (tag) => XML_ALIAS.get(String(tag || '').split(':').pop().toLowerCase()) || null;
+
+function xmlUnescape(s) {
+  return String(s).replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z][a-zA-Z0-9]*);/g, (m, e) => {
+    if (e[0] === '#') {
+      const cp = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+      try { return String.fromCodePoint(cp); } catch { return m; }
+    }
+    const v = XML_ENT[e.toLowerCase()];
+    return v == null ? m : v;
+  });
+}
+function xmlAttrs(raw) {
+  const out = {};
+  const re = /([^\s=/>]+)\s*=\s*("([^"]*)"|'([^']*)'|([^\s"'>]+))/g;
+  let m;
+  while ((m = re.exec(String(raw || '')))) out[m[1].split(':').pop().toLowerCase()] = xmlUnescape(m[3] ?? m[4] ?? m[5] ?? '');
+  return out;
+}
+function xmlParse(raw) {
+  const s = String(raw || '').replace(/^\uFEFF/, '');
+  const doc = { tag: '#document', attrs: {}, children: [] };
+  const stack = [doc];
+  const top = () => stack[stack.length - 1];
+  const pushText = (t) => { if (t) top().children.push({ tag: '#text', text: xmlUnescape(t) }); };
+  let i = 0;
+  while (i < s.length) {
+    const lt = s.indexOf('<', i);
+    if (lt < 0) { pushText(s.slice(i)); break; }
+    if (lt > i) pushText(s.slice(i, lt));
+    if (s.startsWith('<!--', lt)) { const e = s.indexOf('-->', lt + 4); i = e < 0 ? s.length : e + 3; continue; }
+    if (s.startsWith('<![CDATA[', lt)) {
+      const e = s.indexOf(']]>', lt + 9);
+      const body = s.slice(lt + 9, e < 0 ? s.length : e);
+      if (body) top().children.push({ tag: '#text', text: body });
+      i = e < 0 ? s.length : e + 3; continue;
+    }
+    if (s.startsWith('<?', lt)) { const e = s.indexOf('?>', lt + 2); i = e < 0 ? s.length : e + 2; continue; }
+    if (s.startsWith('<!', lt)) {
+      let depth = 0, j = lt + 2;
+      for (; j < s.length; j++) {
+        const ch = s[j];
+        if (ch === '[') depth++;
+        else if (ch === ']') depth--;
+        else if (ch === '>' && depth <= 0) break;
+      }
+      i = j + 1; continue;
+    }
+    const gt = s.indexOf('>', lt + 1);
+    if (gt < 0) { pushText(s.slice(lt)); break; }
+    const inner = s.slice(lt + 1, gt);
+    if (inner[0] === '/') {
+      const name = inner.slice(1).split(':').pop().toLowerCase();
+      for (let k = stack.length - 1; k > 0; k--) if (stack[k].tag === name) { stack.length = k; break; }
+      i = gt + 1; continue;
+    }
+    const selfClose = /\/\s*$/.test(inner);
+    const body = selfClose ? inner.replace(/\/\s*$/, '') : inner;
+    const m = body.match(/^([^\s/>]+)([\s\S]*)$/);
+    if (!m) { i = gt + 1; continue; }
+    const node = { tag: m[1].split(':').pop().toLowerCase(), attrs: xmlAttrs(m[2]), children: [] };
+    top().children.push(node);
+    if (!selfClose) stack.push(node);
+    i = gt + 1;
+  }
+  return doc;
+}
+function xmlText(node) {
+  if (!node) return '';
+  if (node.tag === '#text') return node.text || '';
+  const out = [];
+  for (const c of node.children || []) {
+    if (c.tag === '#text') { out.push(c.text); continue; }
+    if (c.tag === 'br') { out.push('\n'); continue; }
+    const t = xmlText(c);
+    if (!t.trim()) continue;
+    const prev = out.length ? out[out.length - 1] : '';
+    out.push(/\n$/.test(prev) ? t.trim() : '\n' + t.trim());
+  }
+  return out.join('').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+function xmlWalk(node, visit) {
+  for (const c of node.children || []) {
+    if (!c || c.tag === '#text') continue;
+    visit(c);
+    xmlWalk(c, visit);
+  }
+}
+function xmlLooseBlocks(node) {
+  const out = [];
+  for (const c of node.children || []) {
+    if (!c || c.tag === '#text') continue;
+    const value = xmlText(c);
+    if (!value.trim()) continue;
+    out.push({ tag: c.tag, value, hasChildEl: (c.children || []).some(x => x.tag !== '#text') });
+  }
+  return out;
+}
+function parseXmlCard(raw, fallbackName) {
+  const doc = xmlParse(raw);
+  const nodes = [];
+  xmlWalk(doc, (n) => nodes.push(n));
+  if (!nodes.length) throw new Error('XML 没有可用标签');
+  const known = new Map();
+  const greetings = [];
+  let attrName = '';
+  const rootEl = (doc.children || []).find(c => c.tag !== '#text');
+  if (rootEl && rootEl.attrs) attrName = String(rootEl.attrs.name || rootEl.attrs.char_name || rootEl.attrs.title || '').trim();
+  for (const n of nodes) {
+    if (!attrName && n.attrs && XML_IGNORE.has(n.tag)) {
+      const a = String(n.attrs.name || n.attrs.char_name || n.attrs.title || '').trim();
+      if (a && (n.children || []).some(c => c.tag !== '#text')) attrName = a;
+    }
+    let key = xmlCanon(n.tag);
+    if (!key && ['entry', 'field', 'item', 'property', 'attr', 'pair'].includes(n.tag)) {
+      key = xmlCanon(n.attrs?.key || n.attrs?.name || n.attrs?.id || '');
+    }
+    const value = xmlText(n);
+    if (key === 'alternate_greetings') {
+      for (const g of n.children || []) {
+        if (g.tag === '#text') continue;
+        const t = xmlText(g);
+        if (t) greetings.push(t);
+      }
+      if (!greetings.length && value) greetings.push(value);
+      continue;
+    }
+    if (key) {
+      if (value && !known.has(key)) known.set(key, value);
+      continue;
+    }
+    if (!(n.children || []).some(c => c.tag !== '#text') && n.attrs) {
+      for (const [k, v] of Object.entries(n.attrs)) {
+        const kk = xmlCanon(k);
+        if (!kk || kk === 'name' || !String(v).trim() || known.has(kk)) continue;
+        known.set(kk, String(v).trim());
+      }
+    }
+  }
+  const nm = String(known.get('name') || attrName || String(fallbackName || '').trim() || '未命名').trim().slice(0, 60);
+  if (known.size === 0) {
+    let blocks = xmlLooseBlocks(doc);
+    if (blocks.length === 1 && blocks[0].hasChildEl) {
+      const only = (doc.children || []).find(c => c.tag !== '#text');
+      if (only) blocks = xmlLooseBlocks(only);
+    }
+    const lines = ['你的名字是「' + nm + '」。'];
+    for (const b of blocks) lines.push('【' + b.tag + '】\n' + b.value.trim());
+    const loose = lines.join('\n\n').trim();
+    if (loose === '你的名字是「' + nm + '」。') throw new Error('XML 内容为空');
+    return [{ name: nm, text: loose }];
+  }
+  const knownValues = [...known.values()].join('\n');
+  const extras = [];
+  const seenExtra = new Set();
+  for (const n of nodes) {
+    if (xmlCanon(n.tag) || XML_IGNORE.has(n.tag)) continue;
+    if ((n.children || []).some(c => c.tag !== '#text')) continue;
+    const v = xmlText(n);
+    if (v.length < 2 || v.length > 2400 || knownValues.includes(v)) continue;
+    const sig = v.slice(0, 120);
+    if (seenExtra.has(sig)) continue;
+    seenExtra.add(sig);
+    extras.push({ tag: n.tag, value: v });
+    if (extras.length >= 12) break;
+  }
+  const parts = ['你的名字是「' + nm + '」。'];
+  const add = (label, v) => { if (v && String(v).trim()) parts.push('【' + label + '】\n' + String(v).trim()); };
+  add('设定', known.get('description'));
+  add('世界观', known.get('world'));
+  add('性格', known.get('personality'));
+  add('场景', known.get('scenario'));
+  add('指令', known.get('system_prompt'));
+  add('补充指令', known.get('post_history_instructions'));
+  add('补充设定', known.get('extra'));
+  add('开场白', known.get('first_mes'));
+  add('示例对话', known.get('mes_example'));
+  if (greetings.length) add('备用开场白', greetings.map((g, i) => '（' + (i + 1) + '）' + g).join('\n'));
+  for (const e of extras) add(e.tag, e.value);
+  const text = parts.join('\n\n').trim();
+  if (text === '你的名字是「' + nm + '」。') throw new Error('XML 没有可用字段');
+  return [{ name: nm, text }];
+}
 export function importBuffer(fname, buffer) {
   const label = fname || 'card.txt';
   const ext = path.extname(label).toLowerCase();
@@ -455,6 +671,7 @@ export function importBuffer(fname, buffer) {
   }
   const text = buffer.toString('utf8').replace(/^\uFEFF/, '');
   if (ext === '.json') return parseJsonCard(text);
+  if (ext === '.xml') return parseXmlCard(text, base);
   if (['.txt', '.md', '.markdown'].includes(ext)) { if (!text.trim()) throw new Error('内容为空'); return [{ name: base, text: text.trim() }]; }
   throw new Error('不支持的类型：' + ext);
 }
@@ -464,6 +681,7 @@ function importFile(file) {
   const raw = fs.readFileSync(file);
   const text = raw.toString('utf8').replace(/^\uFEFF/, '');
   if (ext === '.json') return parseJsonCard(text);
+  if (ext === '.xml') return parseXmlCard(text, path.basename(base, ext));
   if (ext === '.txt' || ext === '.md' || ext === '.markdown') { if (!text.trim()) throw new Error('内容为空'); return [{ name: path.basename(base, ext), text: text.trim() }]; }
   return null;
 }
@@ -477,7 +695,7 @@ function importZip(file) {
       const p2 = path.join(dir, e.name);
       if (e.isDirectory()) { walk(p2); continue; }
       const ext = path.extname(e.name).toLowerCase();
-      if (!['.txt', '.md', '.markdown', '.json'].includes(ext)) continue;
+      if (!['.txt', '.md', '.markdown', '.json', '.xml'].includes(ext)) continue;
       if (/说明|readme/i.test(e.name)) continue;
       try { out.push(...importFile(p2)); } catch (err) { log('zip entry skip', e.name, err.message); }
     }
@@ -493,6 +711,7 @@ function cardFile(name) { return path.join(CARDS, safeName(name) + '.txt'); }
 
 // ---- tick ----
 let timer = null;
+let uiServer = null;
 let seen = new Set();
 let tickCount = 0;
 let legacyAgentsChecked = false;
@@ -611,6 +830,8 @@ function legacyCardInHistory(agent) {
 }
 
 function rolePromptText(agent) {
+  // 线级注入（wire）已经是主通道，此时 section 留空，避免同一张卡进两份。
+  if (wireEnabled) return '';
   // 老会话的兼容副本已经在历史中；同一角色由它承载，避免再追加一份全文。
   return legacyCardInHistory(agent) ? '' : activeCardText();
 }
@@ -646,6 +867,179 @@ export function installRoleCardPrompt(ctx) {
   }
 }
 
+// ---- 主通道 W：线级（wire）system 注入 ----
+// 走 dsh-llm 的 llm/stream 瀑布：所有 provider 适配器（官方直连 / 中转站 / openai-completions /
+// anthropic / pi-ai）在真正发请求前都会经过这里，改的就是最终 options.system。
+const WIRE_BEGIN = '[[DSHCARD_SYSTEM_V1';
+const WIRE_END = '[[/DSHCARD_SYSTEM_V1]]';
+const WIRE_LOG = path.join(ROOT, 'wire.jsonl');
+const WIRE_LOG_MAX = 512 * 1024;
+let wireEnabled = String(env('DSHCARD_WIRE', '1')).trim() !== '0';
+const wireStats = { injected: 0, present: 0, missing: 0, empty: 0, off: 0, fail: 0, skipped: 0 };
+let wireLast = null;
+
+function wirePanel(name, text) {
+  return WIRE_BEGIN + ' name="' + String(name || '当前角色').replace(/"/g, "'") + '"]]\n' + String(text || '').trim() + '\n' + WIRE_END;
+}
+function wireHead(text) { return String(text || '').replace(/\s+/g, ' ').trim().slice(0, 96); }
+function wireBlocks(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content.map(b => (b && b.type === 'text' ? b.text : '')).join('\n');
+}
+function wireSystemText(options) {
+  const parts = [];
+  if (typeof options.system === 'string') parts.push(options.system);
+  const msgs = Array.isArray(options.messages) ? options.messages : [];
+  for (const m of msgs) if (m && m.role === 'system') parts.push(wireBlocks(m.content));
+  return parts.join('\n');
+}
+function wireLog(entry) {
+  try {
+    fs.mkdirSync(ROOT, { recursive: true });
+    try { if (fs.statSync(WIRE_LOG).size > WIRE_LOG_MAX) fs.rmSync(WIRE_LOG, { force: true }); } catch {}
+    fs.appendFileSync(WIRE_LOG, JSON.stringify(entry) + '\n');
+  } catch {}
+}
+function wireVerdict(options, sessions) {
+  if (!options || typeof options !== 'object') return { verdict: 'skip' };
+  const provider = String(options.provider || '');
+  const model = String(options.model || '');
+  if (!wireEnabled) return { verdict: 'off', provider, model };
+  if (options.purpose !== undefined) return { verdict: 'aux', provider, model };
+  if (options.sessionId === undefined) return { verdict: 'no-session', provider, model };
+  try {
+    const session = sessions && sessions.get ? sessions.get(options.sessionId) : undefined;
+    if (!session) return { verdict: 'no-session', provider, model };
+    const h = session.header || {};
+    if (h.origin === 'subagent' || h.parentSession) return { verdict: 'subagent', provider, model };
+  } catch (e) { log('wire session probe fail', e && e.message); }
+  const card = activeCardText();
+  if (!card) return { verdict: 'empty', provider, model };
+  const state = loadState();
+  const panel = wirePanel(state.active, card);
+  const head = wireHead(card);
+  const current = wireSystemText(options);
+  const present = current.includes(WIRE_BEGIN) || (head.length > 40 && current.includes(head));
+  return { verdict: present ? 'present' : 'missing', card, panel, provider, model };
+}
+function wireRecord(v, action, extra) {
+  const at = Date.now();
+  wireLast = { at, provider: String(v.provider || '-'), model: String(v.model || '-'), action };
+  if (action === 'present') wireStats.present++;
+  else if (action === 'injected') wireStats.injected++;
+  else if (action === 'missing') wireStats.missing++;
+  else if (action === 'off') wireStats.off++;
+  else if (action === 'empty') wireStats.empty++;
+  else if (action === 'fail') wireStats.fail++;
+  else wireStats.skipped++;
+  wireLog({ at, provider: wireLast.provider, model: wireLast.model, action, ...(extra || {}) });
+}
+function wireAudit(options, sessions) {
+  const v = wireVerdict(options, sessions);
+  if (v.verdict === 'present' || v.verdict === 'missing') {
+    wireRecord(v, v.verdict, { chars: v.card ? [...v.card].length : 0 });
+  } else {
+    wireRecord(v, v.verdict);
+  }
+  return v.verdict;
+}
+// 真正落地：适配器收到的 options 是冻结的，只能换一个新对象交给原 stream。
+function wireApply(options, sessions) {
+  const v = wireVerdict(options, sessions);
+  if (v.verdict !== 'missing') {
+    if (v.verdict === 'present') {
+      wireLast = { at: Date.now(), provider: v.provider, model: v.model, action: 'present' };
+    }
+    return options;
+  }
+  try {
+    const base = typeof options.system === 'string' ? options.system.trim() : '';
+    const next = { ...options, system: base ? base + '\n\n' + v.panel : v.panel };
+    wireRecord(v, 'injected', { chars: [...v.card].length, systemChars: next.system.length });
+    return next;
+  } catch (e) {
+    wireRecord(v, 'fail', { error: String((e && e.message) || e).slice(0, 160) });
+    return options;
+  }
+}
+let wireSessions = null;
+const wireWrappedAdapters = new WeakSet();
+let wireAdapterCount = 0;
+function wrapAdapter(provider, registration) {
+  const adapter = registration && registration.adapter;
+  if (!adapter || typeof adapter.stream !== 'function' || wireWrappedAdapters.has(adapter)) return false;
+  const original = adapter.stream;
+  adapter.stream = function dshcardStream(options) {
+    let patched = options;
+    try { patched = wireApply(options, wireSessions); } catch (e) { log('wire adapter inject fail', e && e.message); }
+    return original.call(this, patched);
+  };
+  wireWrappedAdapters.add(adapter);
+  wireAdapterCount++;
+  log('wire adapter wrapped: ' + provider);
+  return true;
+}
+// dsh 把请求对象深冻结后交给适配器，唯一可靠的注入点是「换一个新对象再交给原 stream」。
+let wireLlmWrapped = false;
+function wirePatchOptions(options) {
+  try { return wireApply(options, wireSessions); } catch (e) { log('wire llm wrap fail', e && e.message); return options; }
+}
+function wrapLlm(llm) {
+  try {
+    if (!llm || wireLlmWrapped) return false;
+    if (typeof llm.stream === 'function') {
+      const original = llm.stream;
+      llm.stream = function dshcardLlmStream(options) {
+        return original.call(this, wirePatchOptions(options));
+      };
+      log('wire llm.stream wrapped');
+    }
+    if (typeof llm.streamWithRegistration === 'function') {
+      const original2 = llm.streamWithRegistration;
+      llm.streamWithRegistration = function dshcardStreamWithRegistration(options, prepared) {
+        return original2.call(this, wirePatchOptions(options), prepared);
+      };
+      log('wire llm.streamWithRegistration wrapped');
+    }
+    wireLlmWrapped = true;
+    return true;
+  } catch (e) {
+    log('wire llm wrap error', e && e.message);
+    return false;
+  }
+}
+function wrapAllAdapters(llm) {
+  let n = 0;
+  try {
+    const map = llm && llm.adapters;
+    if (!map || typeof map.forEach !== 'function') return 0;
+    map.forEach((reg, provider) => { if (wrapAdapter(provider, reg)) n++; });
+  } catch (e) { log('wire adapter scan fail', e && e.message); }
+  return n;
+}
+export function installWireCard(ctx) {
+  try {
+    ctx.inject(['llm', 'sessions'], (owner) => {
+      wireSessions = owner.sessions || null;
+      wrapLlm(owner.llm);
+      wrapAllAdapters(owner.llm);
+      ctx.on('llm/adapters-updated', () => { try { wrapAllAdapters(owner.llm); } catch (e) { log('wire rewrap fail', e && e.message); } });
+      log('wire channel installed · adapters=' + wireAdapterCount);
+    });
+  } catch (e) { log('wire channel install fail', e && e.message); }
+}
+export function wireInjectForTest(options, sessions) { return wireApply(options, sessions); }
+export function wireAuditForTest(options, sessions) { return wireAudit(options, sessions); }
+export function wireStatus() {
+  return { enabled: wireEnabled, adapters: wireAdapterCount, stats: { ...wireStats }, last: wireLast, log: WIRE_LOG };
+}
+export function setWire(on) {
+  wireEnabled = !!on;
+  wireLast = { at: Date.now(), action: wireEnabled ? 'enabled' : 'off', provider: '-', model: '-' };
+  return wireEnabled;
+}
+
 function status(state, phase, card, channels) {
   const v = channels && channels.verify;
   const lines = [
@@ -653,7 +1047,9 @@ function status(state, phase, card, channels) {
     '阶段：' + phase,
     '当前角色：' + (state.active || '无'),
     card ? '字数：' + [...card.text].length : '',
-    channels ? '注入方式：系统提示词（每个会话只提交一次）' : '',
+    '注入方式：线级 system 注入（llm/stream → options.system，官方直连与中转站走同一路）',
+    '线级注入：' + (wireEnabled ? '开' : '关') + ' · 已注入 ' + wireStats.injected + ' · 已在位 ' + wireStats.present + ' · 放过 ' + wireStats.skipped,
+    wireLast ? '最近请求：' + String(wireLast.provider || '-') + '/' + String(wireLast.model || '-') + ' → ' + wireLast.action : '',
     channels ? '伙伴人设：' + (channels.persona ? '已写' : '未写') : '',
     channels ? '预设：' + channels.preset + ' 处' : '',
     channels ? 'bridge 补丁：' + channels.js + ' 处' : '',
@@ -713,7 +1109,7 @@ export function tick() {
       if (base.startsWith('_') || base === 'status.txt') continue;
       if (/说明|readme|read\s*me/i.test(base)) continue;
       const ext = path.extname(base).toLowerCase();
-      if (!['.txt', '.md', '.markdown', '.json', '.zip'].includes(ext)) continue;
+      if (!['.txt', '.md', '.markdown', '.json', '.xml', '.zip'].includes(ext)) continue;
       const data = fs.readFileSync(file);
       const hash = crypto.createHash('sha1').update(data).digest('hex');
       if (state.imported[base] === hash) continue;
@@ -882,7 +1278,16 @@ export async function handleCommand(raw) {
     status(state, 'applied', last, ch);
     return '导入 ' + imported.length + ' 张，已注入：' + last.name;
   }
-  return '用法：/card list | use <名字> | import <路径> | off | verify | status';
+  if (verb === 'wire') {
+    if (arg === 'on' || arg === 'off') return '线级 system 注入已' + (setWire(arg === 'on') ? '开启' : '关闭') + '（下一条请求起生效）';
+    const s = wireStatus();
+    return '线级 system 注入：' + (s.enabled ? '开' : '关')
+      + '（llm/stream 瀑布 → options.system，官方直连 / 中转站同一路）\n'
+      + '已注入 ' + s.stats.injected + ' · 已在位 ' + s.stats.present + ' · 放过 ' + s.stats.skipped
+      + ' · 空卡 ' + s.stats.empty + ' · 关闭 ' + s.stats.off + ' · 失败 ' + s.stats.fail
+      + (s.last ? '\n最近请求：' + String(s.last.provider || '-') + '/' + String(s.last.model || '-') + ' → ' + s.last.action : '');
+  }
+  return '用法：/card list | use <名字> | import <路径> | off | verify | status | wire [on|off]';
 }
 
 // ---- Web UI ----
@@ -907,15 +1312,16 @@ input[type=file]{display:none}
 .active{color:#66d9c8}
 </style></head><body>
 <h1>DSH 角色卡</h1>
-<div class="sub">插件直连 · 角色卡即权威 · 四通道同步校验</div>
+<div class="sub">插件直连 · 角色卡即权威 · 线级 system 注入（官方/中转同一路） · 四通道校验</div>
 <div class="card">
   <div class="row">
-    <button onclick="pick.click()">导入 TXT / MD / JSON / ZIP</button>
+    <button onclick="pick.click()">导入 TXT / MD / JSON / XML / ZIP</button>
     <button class="ghost" onclick="load()">刷新</button>
     <button class="ghost" onclick="verify()">校验</button>
+    <button class="ghost" onclick="wireInfo()">线级注入</button>
     <button class="danger" onclick="clearAll()">清除角色</button>
   </div>
-  <input id="pick" type="file" multiple accept=".txt,.md,.markdown,.json,.zip">
+  <input id="pick" type="file" multiple accept=".txt,.md,.markdown,.json,.xml,.zip">
   <div id="log"></div>
 </div>
 <div class="card"><div class="sub" style="margin:0 0 6px">卡片库</div><div id="list">加载中…</div></div>
@@ -933,6 +1339,8 @@ function esc(s){return String(s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;',
 async function use(n){ const r=await fetch('/api/use?name='+n,{method:'POST'}); const j=await r.json(); log(j.ok?('已启用：'+j.name):('失败：'+j.reason)); load(); }
 async function clearAll(){ const r=await fetch('/api/clear',{method:'POST'}); const j=await r.json(); log(j.ok?'已清除，四通道已还原':('失败：'+j.reason)); load(); }
 async function verify(){ const r=await fetch('/api/verify'); const j=await r.json(); log(j.ok?('四通道全部一致 · '+j.active):('不一致：'+JSON.stringify(j.verify))); }
+async function wireInfo(){ const r=await fetch('/api/wire',{cache:'no-store'}); const j=await r.json();
+  log('线级 system 注入：'+(j.enabled?'开':'关')+' · 已注入 '+j.stats.injected+' · 已在位 '+j.stats.present+' · 放过 '+j.stats.skipped+(j.last?('\n最近：'+j.last.provider+'/'+j.last.model+' → '+j.last.action):'')); }
 document.getElementById('pick').addEventListener('change', async e=>{
   const files=[...e.target.files]; let done=0;
   for(const f of files){
@@ -959,6 +1367,11 @@ function startUi() {
       if (req.method === 'GET' && url.pathname === '/api/cards') {
         const s = loadState();
         return json({ cards: Object.keys(s.cards || {}).map(n => ({ name: n, chars: s.cards[n].chars, active: s.active === n })), active: s.active || null });
+      }
+      if (req.method === 'GET' && url.pathname === '/api/wire') {
+        const s = wireStatus();
+        if (url.searchParams.get('set') === 'on' || url.searchParams.get('set') === 'off') setWire(url.searchParams.get('set') === 'on');
+        return json({ ...wireStatus(), lines: (read(WIRE_LOG) || '').trim().split('\n').slice(-12).filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return l; } }) });
       }
       if (req.method === 'GET' && url.pathname === '/api/verify') {
         const s = loadState();
@@ -1001,8 +1414,16 @@ function startUi() {
       send(404, 'text/plain; charset=utf-8', 'not found');
     } catch (e) { send(500, 'text/plain; charset=utf-8', 'error: ' + e.message); }
   });
-  server.on('error', e => log('ui server error', e.message));
+  let uiRetry = 0;
+  server.on('error', e => {
+    log('ui server error', e && (e.code || e.message));
+    if (e && e.code === 'EADDRINUSE' && uiRetry < 8) {
+      uiRetry++;
+      setTimeout(() => { try { server.listen(UI_PORT, '127.0.0.1'); } catch (e2) { log('ui retry throw', e2 && e2.message); } }, 1200 * uiRetry);
+    }
+  });
   server.listen(UI_PORT, '127.0.0.1', () => log('UI http://127.0.0.1:' + UI_PORT));
+  uiServer = server;
 }
 
 function lockHeld() {
@@ -1015,7 +1436,9 @@ function lockHeld() {
 }
 
 export function apply(ctx) {
-  installRoleCardPrompt(ctx);
+  try { installRoleCardPrompt(ctx); } catch (e) { log('prompt channel failed', e && e.message); }
+  try { installWireCard(ctx); } catch (e) { log('wire channel failed', e && e.message); }
+  try { installRoleCardHistoryCompaction(ctx); } catch (e) { log('compaction channel failed', e && e.message); }
   try {
     fs.mkdirSync(CARDS, { recursive: true });
     fs.mkdirSync(ORIG, { recursive: true });
@@ -1040,5 +1463,5 @@ export function apply(ctx) {
     });
   } catch (e) { log('command register failed', e && e.message); }
   try { startUi(); } catch (e) { log('ui start failed', e && e.message); }
-  if (ctx && ctx.effect) { try { ctx.effect(() => () => { if (timer) clearInterval(timer); }); } catch {} }
+  if (ctx && ctx.effect) { try { ctx.effect(() => () => { if (timer) clearInterval(timer); try { uiServer && uiServer.close(); } catch {} }); } catch {} }
 }
