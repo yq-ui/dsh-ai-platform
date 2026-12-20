@@ -123,8 +123,8 @@ enum TeamMessageKind { user, assistant, system }
 
 enum TeamMessageStatus { done, running, failed }
 
-class TeamMessage {
-  const TeamMessage({
+class TeamChatMessage {
+  const TeamChatMessage({
     required this.id,
     required this.senderId,
     required this.senderName,
@@ -151,7 +151,7 @@ class TeamMessage {
   bool get fromUser => kind == TeamMessageKind.user;
   bool get busy => status == TeamMessageStatus.running;
 
-  TeamMessage copyWith({String? text, TeamMessageStatus? status, String? sessionId, String? stage}) => TeamMessage(
+  TeamChatMessage copyWith({String? text, TeamMessageStatus? status, String? sessionId, String? stage}) => TeamChatMessage(
     id: id,
     senderId: senderId,
     senderName: senderName,
@@ -177,7 +177,7 @@ class TeamMessage {
     if (stage != null) 'stage': stage,
   };
 
-  static TeamMessage? fromJson(Object? raw) {
+  static TeamChatMessage? fromJson(Object? raw) {
     if (raw is! Map) return null;
     final id = raw['id'];
     final text = raw['text'];
@@ -185,7 +185,7 @@ class TeamMessage {
     final role = TeamRole.values.where((r) => r.name == raw['role']).firstOrNull ?? TeamRole.member;
     final kind = TeamMessageKind.values.where((k) => k.name == raw['kind']).firstOrNull ?? TeamMessageKind.user;
     final status = TeamMessageStatus.values.where((s) => s.name == raw['status']).firstOrNull ?? TeamMessageStatus.done;
-    return TeamMessage(
+    return TeamChatMessage(
       id: id,
       senderId: raw['senderId'] as String? ?? 'unknown',
       senderName: raw['senderName'] as String? ?? '未知',
@@ -209,7 +209,7 @@ class TeamOsState {
   });
 
   final List<TeamMemberSpec> members;
-  final List<TeamMessage> messages;
+  final List<TeamChatMessage> messages;
 
   /// Stable member id -> DSH session id. A member's brain/model can change
   /// without replacing its identity or existing conversation.
@@ -226,7 +226,7 @@ class TeamOsState {
 
   TeamOsState copyWith({
     List<TeamMemberSpec>? members,
-    List<TeamMessage>? messages,
+    List<TeamChatMessage>? messages,
     Map<String, String>? memberSessions,
     bool? loaded,
   }) => TeamOsState(
@@ -247,7 +247,7 @@ class TeamOsState {
     if (raw is! Map) return null;
     final stored = [for (final e in (raw['members'] as List? ?? const [])) ?TeamMemberSpec.fromJson(e)];
     final members = stored.isNotEmpty ? stored : defaultTeamMembers();
-    final messages = [for (final e in (raw['messages'] as List? ?? const [])) ?TeamMessage.fromJson(e)];
+    final messages = [for (final e in (raw['messages'] as List? ?? const [])) ?TeamChatMessage.fromJson(e)];
     final sessions = <String, String>{};
     if (raw['sessions'] is Map) {
       for (final entry in (raw['sessions'] as Map).entries) {
@@ -325,7 +325,9 @@ TeamMentionMatch resolveTeamMentions(String text, List<TeamMemberSpec> members) 
   var all = false;
   for (var i = 0; i < text.length; i++) {
     if (text.codeUnitAt(i) != 0x40) continue;
-    if (i > 0 && text.codeUnitAt(i - 1) > 0x20 && text.codeUnitAt(i - 1) != 0x3000) continue;
+    // Chinese often puts @ directly after a character (`帮我@GPT`); only an
+    // ASCII name character before it is treated as not starting a mention.
+    if (i > 0 && _isNameUnit(text.codeUnitAt(i - 1))) continue;
     final rest = text.substring(i + 1);
     if (rest.startsWith('所有人')) { all = true; continue; }
     if (rest.toLowerCase().startsWith('all') && (rest.length == 3 || _isMentionBoundary(rest.codeUnitAt(3)))) {
@@ -351,8 +353,14 @@ TeamMentionMatch resolveTeamMentions(String text, List<TeamMemberSpec> members) 
   return TeamMentionMatch(members: selected, all: all, unknown: unknown);
 }
 
-bool _isMentionBoundary(int unit) =>
-    unit <= 0x20 || unit == 0x3000 || '，。！？、；：,.!?;:）)'.codeUnits.contains(unit);
+bool _isNameUnit(int unit) =>
+    (unit >= 0x30 && unit <= 0x39) ||
+    (unit >= 0x41 && unit <= 0x5A) ||
+    (unit >= 0x61 && unit <= 0x7A) ||
+    unit == 0x5F ||
+    unit == 0x2D;
+
+bool _isMentionBoundary(int unit) => !_isNameUnit(unit);
 
 /// Finds the `@query` being typed before [caret]. Returns null outside a
 /// mention token. Used by the group composer's picker.
@@ -361,10 +369,7 @@ bool _isMentionBoundary(int unit) =>
   final lineStart = text.lastIndexOf('\n', caret - 1) + 1;
   final at = text.lastIndexOf('@', caret - 1);
   if (at < lineStart) return null;
-  if (at > lineStart) {
-    final before = text.codeUnitAt(at - 1);
-    if (before > 0x20 && before != 0x3000 && before != 0x0A && before != 0x09) return null;
-  }
+  if (at > lineStart && _isNameUnit(text.codeUnitAt(at - 1))) return null;
   final query = text.substring(at + 1, caret);
   if (query.contains(RegExp(r'\s'))) return null;
   return (start: at, end: caret, query: query);
