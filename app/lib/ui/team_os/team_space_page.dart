@@ -553,7 +553,7 @@ class _TeamMentionText extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final names = [for (final m in members) m.name]..sort((a, b) => b.length.compareTo(a.length));
     if (names.isEmpty || !text.contains('@')) return Text(text, style: style);
-    final pattern = RegExp('@(${names.map(RegExp.escape).join('|')}|所有人|all)', caseSensitive: false);
+    final pattern = RegExp('@(${names.map((name) => RegExp.escape(name)).join('|')}|所有人|all)', caseSensitive: false);
     final spans = <InlineSpan>[];
     var at = 0;
     for (final match in pattern.allMatches(text)) {
