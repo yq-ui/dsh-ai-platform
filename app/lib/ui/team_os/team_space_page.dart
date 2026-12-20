@@ -18,6 +18,7 @@ import '../common/app_sheet.dart';
 import '../common/sheet_title_bar.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import '../trace_map/trace_map_page.dart';
 
 class TeamSpacePage extends ConsumerStatefulWidget {
   const TeamSpacePage({super.key});
@@ -65,6 +66,13 @@ class _TeamSpacePageState extends ConsumerState<TeamSpacePage> {
     _focus.requestFocus();
   }
 
+  void _closeMentionPicker() {
+    setState(() {
+      _showPicker = false;
+      _query = null;
+    });
+  }
+
   void _pick(TeamMemberSpec? member) {
     final text = _input.text;
     final selection = _input.selection;
@@ -87,8 +95,7 @@ class _TeamSpacePageState extends ConsumerState<TeamSpacePage> {
     final text = _input.text.trim();
     if (text.isEmpty) return;
     final mention = ref.read(teamOsProvider.notifier).resolveMentions(text);
-    final known = _knownMentionCount(text);
-    if (known == 0 && mention.members.isEmpty && mention.unknown.isNotEmpty) {
+    if (mention.members.isEmpty && mention.unknown.isNotEmpty) {
       if (!mounted) return;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         const SnackBar(content: Text('没有找到该 @成员，消息将交给群主处理。')),
@@ -103,11 +110,6 @@ class _TeamSpacePageState extends ConsumerState<TeamSpacePage> {
     });
     await ref.read(teamOsProvider.notifier).sendGroupMessage(text, importedContext: contextNote);
     _scrollToBottom();
-  }
-
-  int _knownMentionCount(String text) {
-    final match = ref.read(teamOsProvider.notifier).resolveMentions(text);
-    return match.members.length;
   }
 
   void _scrollToBottom() {
@@ -234,7 +236,7 @@ class _TeamSpacePageState extends ConsumerState<TeamSpacePage> {
               controller: _input,
               focus: _focus,
               pickerOpen: pickerOpen,
-              onMention: _openMentionPicker,
+              onMention: pickerOpen ? _closeMentionPicker : _openMentionPicker,
               onSend: _send,
             ),
             SizedBox(height: bottomInset),
@@ -518,6 +520,18 @@ class _TeamMessageBubble extends StatelessWidget {
                       const Spacer(),
                       if (message.status == TeamMessageStatus.failed)
                         Text('失败', style: theme.textTheme.labelSmall?.copyWith(color: scheme.error, fontWeight: FontWeight.w600)),
+                      if (message.sessionId != null)
+                        TextButton.icon(
+                          onPressed: () => Navigator.of(context).push(TraceMapPage.route(message.sessionId!)),
+                          icon: Icon(AppIcons.subagents, size: 14),
+                          label: const Text('思维图谱'),
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 0),
+                            minimumSize: const Size(0, 30),
+                            textStyle: theme.textTheme.labelSmall,
+                          ),
+                        ),
                       if (message.status == TeamMessageStatus.done && message.text.trim().isNotEmpty)
                         TextButton.icon(
                           onPressed: () => onSendToNormal(message),
