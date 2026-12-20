@@ -142,6 +142,9 @@ class _TeamSpacePageState extends ConsumerState<TeamSpacePage> {
     }
     final parts = <String>[];
     if (user != null) parts.add('用户：${user.text.trim()}');
+    if (user != null && user.files.isNotEmpty) {
+      parts.add('附件：${user.files.map((f) => f.name ?? '未命名附件').join('、')}');
+    }
     if (assistant != null) parts.add('助手：${assistant.text.trim()}');
     final contextText = parts.join('\n').trim();
     setState(() => _importedContext = contextText.length > 12000 ? '${contextText.substring(0, 12000)}…' : contextText);
@@ -151,7 +154,7 @@ class _TeamSpacePageState extends ConsumerState<TeamSpacePage> {
     _focus.requestFocus();
   }
 
-  Future<void> _sendToNormal(TeamMessage message) async {
+  Future<void> _sendToNormal(TeamChatMessage message) async {
     final sessionId = ref.read(currentSessionProvider);
     final client = ref.read(activeConnectionProvider).value?.client;
     if (sessionId == null || client == null) {
@@ -407,9 +410,9 @@ class _TeamEmpty extends StatelessWidget {
 class _TeamMessageBubble extends StatelessWidget {
   const _TeamMessageBubble({required this.message, required this.members, required this.onSendToNormal});
 
-  final TeamMessage message;
+  final TeamChatMessage message;
   final List<TeamMemberSpec> members;
-  final Future<void> Function(TeamMessage message) onSendToNormal;
+  final Future<void> Function(TeamChatMessage message) onSendToNormal;
 
   @override
   Widget build(BuildContext context) {
