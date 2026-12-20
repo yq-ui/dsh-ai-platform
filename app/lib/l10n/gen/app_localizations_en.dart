@@ -1824,7 +1824,8 @@ class L10nEn extends L10n {
   String get activityUsageAutoCompact => 'Auto-compact';
 
   @override
-  String get activityUsageAutoCompactHint => 'Compacts an idle session once its context reaches the threshold, cutting tokens for later requests (chat and team sessions).';
+  String get activityUsageAutoCompactHint =>
+      'Compacts an idle session once its context reaches the threshold, cutting tokens for later requests (chat and team sessions).';
 
   @override
   String get activityUsageAutoCompactThreshold => 'Threshold';
@@ -5782,7 +5783,8 @@ class L10nEn extends L10n {
   }
 
   @override
-  String get contextSaverTeamNote => 'Also applies to team sessions: members inherit the master thinking level and long sessions compact automatically';
+  String get contextSaverTeamNote =>
+      'Also applies to team sessions: members inherit the master thinking level and long sessions compact automatically';
 
   @override
   String get settingsThinkingContext => 'Thinking & context';
@@ -5794,7 +5796,8 @@ class L10nEn extends L10n {
   String get chatCompactNow => 'Compact now';
 
   @override
-  String get chatCompactHint => 'Auto-compaction is on by default and also runs at its threshold; compact manually anytime';
+  String get chatCompactHint =>
+      'Auto-compaction is on by default and also runs at its threshold; compact manually anytime';
 
   @override
   String get chatLoadEarlier => 'Load earlier';
@@ -5803,7 +5806,8 @@ class L10nEn extends L10n {
   String get chatThinkingModeTitle => 'Thinking mode';
 
   @override
-  String get chatThinkingModeHint => 'When on, chats and team members use this level, mapped to each model\'s available efforts.';
+  String get chatThinkingModeHint =>
+      'When on, chats and team members use this level, mapped to each model\'s available efforts.';
 
   @override
   String get chatThinkingLevelLow => 'Low';

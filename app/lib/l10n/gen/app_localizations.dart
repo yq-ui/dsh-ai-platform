@@ -57777,7 +57777,7 @@ abstract class L10n {
   /// No description provided for @viewModelThinkingXhigh.
   ///
   /// In zh, this message translates to:
-  /// **'超高'**
+  /// **'极高'**
   String get viewModelThinkingXhigh;
 
   /// No description provided for @viewUiDialectWebOnly.
