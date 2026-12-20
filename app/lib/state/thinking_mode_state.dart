@@ -167,6 +167,8 @@ bool _syncSession(
 /// team lead snapshots the lead's selection, so setting the lead first also
 /// covers members that never appear here.
 final thinkingModeApplierProvider = Provider<void>((ref) {
+  final mode = ref.watch(thinkingModeProvider);
+  if (!mode.enabled) return;
   final attempted = <String, String>{};
 
   void sync() {
@@ -190,15 +192,17 @@ final thinkingModeApplierProvider = Provider<void>((ref) {
     attempted.removeWhere((id, _) => !seen.contains(id));
   }
 
-  ref.listen(thinkingModeProvider, (_, _) => sync());
   ref.listen(sessionsProvider, (_, _) => sync());
   ref.listen(modelCatalogProvider, (_, _) => sync());
   ref.listen(activeConnectionProvider, (_, _) => sync());
+  sync();
 });
 
 /// Applies the master level to every member of [leadId]'s team, including
 /// members absent from the top-level session list. Watched by the team page.
 final teamThinkingModeProvider = Provider.autoDispose.family<void, String>((ref, leadId) {
+  final mode = ref.watch(thinkingModeProvider);
+  if (!mode.enabled) return;
   final attempted = <String, String>{};
 
   void sync() {
@@ -219,8 +223,8 @@ final teamThinkingModeProvider = Provider.autoDispose.family<void, String>((ref,
     }
   }
 
-  ref.listen(thinkingModeProvider, (_, _) => sync());
   ref.listen(teamPanelProvider(leadId), (_, _) => sync());
   ref.listen(modelCatalogProvider, (_, _) => sync());
   ref.listen(hostSessionsProvider, (_, _) => sync());
+  sync();
 });

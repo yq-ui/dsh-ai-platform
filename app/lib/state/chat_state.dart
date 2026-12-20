@@ -678,7 +678,6 @@ class ChatController extends Notifier<ChatState> {
     ref.onCancel(releaseLater);
     ref.onResume(() => release?.cancel());
     final client = ref.watch(activeConnectionProvider.select((c) => c.value?.client));
-    ref.watch(thinkingModeApplierProvider);
     ref.onDispose(() {
       // Invalidation runs before a lazy rebuild replaces the still-mounted Ref.
       _modelChange = null;

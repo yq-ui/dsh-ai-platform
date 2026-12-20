@@ -12,7 +12,6 @@ import 'thinking_mode_state.dart';
 /// local-thinking-mode and local-auto-compact host plugins read on each step.
 /// A host without that bridge route answers 404; nothing else changes.
 final contextPolicySyncProvider = Provider<void>((ref) {
-  Timer? timer;
   var sending = false;
   var pending = false;
 
@@ -58,14 +57,12 @@ final contextPolicySyncProvider = Provider<void>((ref) {
   }
 
   void schedule() {
-    timer?.cancel();
-    timer = Timer(const Duration(milliseconds: 250), () => unawaited(post()));
+    if (ref.mounted) unawaited(post());
   }
 
   ref.listen(thinkingModeProvider, (_, _) => schedule());
   ref.listen(contextSaverProvider, (_, _) => schedule());
   ref.listen(activeConnectionProvider, (_, _) => schedule());
-  ref.onDispose(() => timer?.cancel());
-  schedule();
+  Future.microtask(schedule);
 });
 
