@@ -6,6 +6,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../state/connection_state.dart';
+import '../state/features_state.dart';
+import '../state/models_state.dart';
+import '../state/new_chat_modes.dart';
 import '../state/sessions_state.dart';
 import 'brain_modes.dart';
 import 'team_models.dart';
@@ -13,17 +16,27 @@ import 'team_models.dart';
 final teamOsProvider = NotifierProvider<TeamOsController, TeamOsState>(TeamOsController.new);
 
 class _TeamTask {
-  const _TeamTask({required this.member, required this.messageId, required this.text, required this.history});
+  const _TeamTask({required this.member, required this.messageId, required this.text});
   final TeamMemberSpec member;
   final String messageId;
   final String text;
-  final String history;
 }
 
-/// The group chat runtime. Every enabled member owns a stable DSH session;
-/// changing its model binding only changes that session's next model call.
-/// A group message is routed by explicit `@name` mentions (no mention: the
-/// lead). Each member's reply is streamed from its own real session.
+/// The main chat settings a member session is created from. The agent preset
+/// is the one that carries the role-card system prompt into a fresh session;
+/// the team never substitutes a prompt of its own for it.
+class _MainChatProfile {
+  const _MainChatProfile({this.agentPreset, this.permission, this.model, this.cwd});
+  final String? agentPreset;
+  final String? permission;
+  final TeamModelBinding? model;
+  final String? cwd;
+}
+
+/// The group chat runtime. Every enabled member owns a stable DSH session
+/// created under the same agent preset as the main chat, so the role-card
+/// system prompt is injected by the Host exactly as it is there. Model
+/// bindings only choose the model for that member's next call.
 class TeamOsController extends Notifier<TeamOsState> {
   static const storageKey = 'team_os_state_v1';
   static const maxConcurrent = 4;
@@ -155,7 +168,6 @@ class TeamOsController extends Notifier<TeamOsState> {
     }
     if (targets.isEmpty) return;
 
-    final history = _recentHistory(state.messages);
     final userText = importedContext == null
         ? clean
         : '【从普通会话带入的上下文】\n$importedContext\n\n【群聊指令】\n$clean';
@@ -184,7 +196,9 @@ class TeamOsController extends Notifier<TeamOsState> {
         sessionId: state.memberSessions[member.id],
       );
       placeholders.add(placeholder);
-      tasks.add(_TeamTask(member: member, messageId: placeholder.id, text: clean, history: history));
+      // The member receives the message the person actually wrote. The role
+      // card and every other instruction come from the session's agent preset.
+      tasks.add(_TeamTask(member: member, messageId: placeholder.id, text: userText));
     }
     state = state.copyWith(messages: _capped([...state.messages, userMessage, ...placeholders]));
     _schedulePersist();
@@ -192,18 +206,6 @@ class TeamOsController extends Notifier<TeamOsState> {
       _queue.add(task);
     }
     _drainQueue();
-  }
-
-  String _recentHistory(List<TeamChatMessage> messages) {
-    final rows = messages.where((m) => m.text.trim().isNotEmpty).toList();
-    final tail = rows.length > 10 ? rows.sublist(rows.length - 10) : rows;
-    final out = StringBuffer();
-    for (final m in tail) {
-      final flat = m.text.replaceAll(RegExp(r'\s+'), ' ').trim();
-      final clipped = flat.length > 600 ? '${flat.substring(0, 600)}…' : flat;
-      out.writeln('${m.senderName}: $clipped');
-    }
-    return out.toString().trim();
   }
 
   List<TeamChatMessage> _capped(List<TeamChatMessage> messages) =>
@@ -226,6 +228,57 @@ class TeamOsController extends Notifier<TeamOsState> {
     }
   }
 
+  /// Settings read fresh at dispatch. When a main conversation is open, its
+  /// agent preset (the role-card prompt), permission, next model and cwd are
+  /// the only source. With no open conversation, use the new-chat picks.
+  Future<_MainChatProfile> _readMainChatProfile(DshClient client) async {
+    final current = ref.read(currentSessionProvider);
+    if (current != null) {
+      final projections = await client.projections(current);
+      final sessions = ref.read(sessionsProvider).value ?? const <SessionSummary>[];
+      SessionSummary? summary;
+      for (final s in sessions) {
+        if (s.sessionId == current) {
+          summary = s;
+          break;
+        }
+      }
+      final next = projections?.nextModel;
+      return _MainChatProfile(
+        agentPreset: projections?.agentPreset ?? summary?.projections.agentPreset,
+        permission: projections?.permissionPreset ?? summary?.projections.permissionPreset,
+        model: next == null
+            ? null
+            : TeamModelBinding(provider: next.provider, model: next.model, reasoningEffort: next.reasoningEffort),
+        cwd: summary?.cwd,
+      );
+    }
+    final picks = ref.read(pendingNewChatModesProvider);
+    final pendingModel = ref.read(pendingModelProvider);
+    return _MainChatProfile(
+      agentPreset: _resolvePendingPreset(),
+      permission: picks.permission,
+      model: pendingModel == null
+          ? null
+          : TeamModelBinding(
+              provider: pendingModel.provider,
+              model: pendingModel.model,
+              reasoningEffort: pendingModel.reasoningEffort,
+            ),
+    );
+  }
+
+  String? _resolvePendingPreset() {
+    final all = ref.read(agentPresetsProvider).value;
+    final picked = ref.read(pendingNewChatModesProvider).preset;
+    if (all == null) return picked;
+    final presets = newChatPresets(all);
+    if (picked != null && presets.any((p) => p.id == picked && p.broken == null)) return picked;
+    if (presets.any((p) => p.isDefault)) return null;
+    final fallback = defaultPreset(presets);
+    return fallback != null && fallback.broken == null ? fallback.id : null;
+  }
+
   Future<void> _runMemberTask(_TeamTask task) async {
     final client = ref.read(activeConnectionProvider).value?.client;
     if (client == null) {
@@ -233,65 +286,77 @@ class TeamOsController extends Notifier<TeamOsState> {
       return;
     }
     final member = task.member;
-    final mode = member.mode;
     String sessionId = state.memberSessions[member.id] ?? '';
     try {
-      sessionId = await _ensureSession(client, member, sessionId);
+      final profile = await _readMainChatProfile(client);
+      sessionId = await _ensureSession(client, member, sessionId, profile);
       state = state.copyWith(memberSessions: {...state.memberSessions, member.id: sessionId});
       _setMessage(task.messageId, sessionId: sessionId);
-      await _applyBinding(client, sessionId, member);
+      await _applyBinding(client, sessionId, member, profile);
 
-      final stages = mode.stages.isEmpty
-          ? const [BrainStage('执行', '')]
-          : mode.stages;
-      var finalText = '';
-      for (var i = 0; i < stages.length; i++) {
-        final stage = stages[i];
-        final label = stages.length > 1 ? '${i + 1}/${stages.length} ${stage.label}' : null;
-        final prompt = i == 0
-            ? _initialPrompt(member, mode, task, stage, multi: stages.length > 1)
-            : _continuePrompt(member, mode, stage, multi: true);
-        final result = await _runTurn(client, sessionId, task.messageId, prompt, label);
-        if (result.trim().isNotEmpty) finalText = result.trim();
-      }
-      _finish(task.messageId, finalText.trim().isEmpty ? '（本轮没有返回文本内容。）' : finalText.trim(), TeamMessageStatus.done);
+      // The person's message is sent verbatim. The role-card system prompt is
+      // supplied by the Host from the same preset the main chat uses; no
+      // team identity, mode, or group history is prefixed to it.
+      final result = await _runTurn(client, sessionId, task.messageId, task.text, null);
+      _finish(task.messageId, result.trim().isEmpty ? '（本轮没有返回文本内容。）' : result.trim(), TeamMessageStatus.done);
     } on Object catch (error) {
       _finish(task.messageId, _friendlyError(error), TeamMessageStatus.failed);
     }
   }
 
-  Future<String> _ensureSession(DshClient client, TeamMemberSpec member, String cached) async {
+  Future<String> _ensureSession(
+    DshClient client,
+    TeamMemberSpec member,
+    String cached,
+    _MainChatProfile profile,
+  ) async {
     if (cached.isNotEmpty) {
+      SessionProjections? old;
       try {
-        final projections = await client.projections(cached);
-        if (projections != null) return cached;
+        old = await client.projections(cached);
       } on Object {
-        // Fall through: a deleted session is recreated under the same member id.
+        old = null;
       }
-    }
-    final sessions = ref.read(sessionsProvider).value ?? const <SessionSummary>[];
-    final current = ref.read(currentSessionProvider);
-    String? cwd;
-    for (final s in sessions) {
-      if (s.sessionId == current) {
-        cwd = s.cwd;
-        break;
+      if (old != null && old.agentPreset == profile.agentPreset) {
+        await _applyPermission(client, cached, old.permissionPreset, profile.permission);
+        return cached;
       }
+      // The role-card preset changed (or this is an old fixed-prompt
+      // session): make a fresh group chat under the main chat's preset.
     }
-    final created = await client.createSession(cwd: cwd);
+    final created = await client.createSession(cwd: profile.cwd, agentPreset: profile.agentPreset);
     try {
       await client.renameSession(created.sessionId, '群聊 · ${member.name}');
     } on Object {
       // Renaming is cosmetic; the member still works with its session id.
     }
+    await _applyPermission(client, created.sessionId, null, profile.permission);
     return created.sessionId;
   }
 
-  Future<void> _applyBinding(DshClient client, String sessionId, TeamMemberSpec member) async {
-    final binding = member.binding;
+  Future<void> _applyPermission(
+    DshClient client,
+    String sessionId,
+    String? current,
+    String? target,
+  ) async {
+    if (target == null || target.isEmpty || target == 'custom' || current == target) return;
+    final result = await client.setPermissionPreset(sessionId, target);
+    if (!result.success) {
+      throw DshRemoteException('permission/preset', result.text ?? '无法应用主聊天的权限预设');
+    }
+  }
+
+  Future<void> _applyBinding(
+    DshClient client,
+    String sessionId,
+    TeamMemberSpec member,
+    _MainChatProfile profile,
+  ) async {
+    // Unbound members follow the main chat's current model, not a stale
+    // binding left on the team session by an earlier dispatch.
+    final binding = member.binding ?? profile.model;
     if (binding == null) {
-      // “Follow host default” must not silently keep a previously bound
-      // vendor model on the member's session.
       final catalog = await client.listModels();
       final fallback = catalog.defaultSelection;
       if (fallback != null) {
@@ -311,33 +376,6 @@ class TeamOsController extends Notifier<TeamOsState> {
       reasoningEffort: binding.reasoningEffort,
     );
   }
-
-  String _initialPrompt(TeamMemberSpec member, BrainMode mode, _TeamTask task, BrainStage stage, {required bool multi}) {
-    final peers = state.enabled.map((m) => m.name).join('、');
-    final b = StringBuffer();
-    b.writeln('你在 DSH Agent Team 的一个多智能体团队群聊中，以成员身份直接回答群里的用户。');
-    b.writeln('成员身份：${member.name}；称号：${member.title}；团队角色：${member.role.label}；部门：${member.department}。');
-    b.writeln('重要：成员名称只是团队称号与显示名，不代表任何模型厂商。你的实际模型由宿主会话绑定，请不要声称自己是某个厂商的模型。');
-    b.writeln('你的大脑工作模式：${mode.name}（${mode.categoryLabel}）。${mode.summary}');
-    b.writeln('模式协议：${mode.protocol}');
-    b.writeln('群成员：$peers。');
-    if (task.history.isNotEmpty) {
-      b.writeln('最近群聊上下文：');
-      b.writeln(task.history);
-    }
-    b.writeln('用户本轮消息：');
-    b.writeln(task.text);
-    if (multi) {
-      b.writeln('本次按多阶段执行，当前阶段：${stage.label}。${stage.instruction}');
-    }
-    b.writeln('你可以使用当前会话获授权的工具、Linux、Python、Skills、Plugins 和 MCP；只在必要时调用。');
-    b.writeln('只输出面向群聊用户的最终交付内容；不要泄露隐藏思维链。若使用了工具或证据，请给简明结果与验证。');
-    return b.toString();
-  }
-
-  String _continuePrompt(TeamMemberSpec member, BrainMode mode, BrainStage stage, {required bool multi}) =>
-      '继续以 ${member.name}（${mode.name}）执行下一阶段「${stage.label}」：${stage.instruction}\n'
-      '基于你上一步在同一会话中的结果完成任务，只输出本阶段最终交付。';
 
   Future<String> _runTurn(DshClient client, String sessionId, String messageId, String prompt, String? stageLabel) async {
     final transcript = ChatTranscript();
@@ -450,6 +488,9 @@ class TeamOsController extends Notifier<TeamOsState> {
   String _friendlyError(Object error) {
     if (error is DshRemoteException) {
       final raw = '${error.code} ${error.message}'.toLowerCase();
+      if (raw.contains('agent-preset') || raw.contains('agent preset') || raw.contains('preset')) {
+        return '主聊天当前使用的角色卡 / 智能体预设不可用，请先在主聊天确认预设能正常加载。\n（${error.code}）';
+      }
       if (raw.contains('credential') || raw.contains('auth') || raw.contains('401') || raw.contains('403')) {
         return '模型供应商鉴权失败：请检查该成员模型绑定的 API Key / 供应商配置。\n（${error.code}）';
       }
