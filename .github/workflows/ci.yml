@@ -11,6 +11,10 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      update_goldens:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -746,3 +750,36 @@ jobs:
           (needs.changes.outputs.memory == 'true' && needs.runtime.result != 'success') ||
           (github.event_name == 'pull_request' && needs.changes.outputs.ios_runtime == 'true' && needs.ios-runtime.result != 'success')
         run: exit 1
+
+  update_goldens:
+    if: ${{ inputs.update_goldens == true }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.7'
+          channel: stable
+          cache: true
+      - name: install rendering fonts
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y fonts-noto-cjk=1:20230817+repack1-3 fonts-noto-cjk-extra=1:20230817+repack1-3 fonts-noto-color-emoji
+          sudo install -Dm644 -t /usr/share/fonts/noto-cjk /usr/share/fonts/opentype/noto/NotoSansCJK-*.ttc
+          sudo install -Dm644 /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf /usr/share/fonts/noto/NotoColorEmoji.ttf
+      - name: regenerate changed goldens
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter test --update-goldens test/settings test/star test/shell/shell_golden_test.dart test/landscape/landscape_golden_test.dart test/whale_island/whale_island_golden_test.dart test/chat/model_sheet_test.dart test/chat/chat_features_test.dart test/chat/plus_panel_test.dart test/agents/team_page_test.dart
+      - name: bundle changed goldens
+        run: |
+          git diff --name-only -- 'app/test/**/goldens/*.png' > /tmp/goldens.list
+          cat /tmp/goldens.list
+          tar -czf /tmp/goldens.tgz -T /tmp/goldens.list
+      - uses: actions/upload-artifact@v4
+        with:
+          name: refreshed-goldens
+          path: /tmp/goldens.tgz
+          if-no-files-found: error

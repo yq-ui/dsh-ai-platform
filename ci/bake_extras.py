@@ -15,6 +15,56 @@ import sys
 import tarfile
 import tempfile
 
+# 用户在插件列表里明确划掉、不再随包分发的内置插件。
+# 名称取自 extras 的 manifest.json（bundles / nativePlugins）。
+EXCLUDED_PLUGINS = {
+    "dsh-transcript-import",
+    "dsh-wechat-claw",
+    "local-ai-group",
+    "local-bot-team",
+    "local-hubcodex-balance",
+    "local-team-prompt",
+    "@cocofhu/anime-find",
+    "ds-bot",
+    "dsh-ops",
+}
+
+
+def local_bundles(node_modules):
+    """列出 ci/overrides/node_modules 下的本地插件 (name, version)。
+
+    只认带 package.json、且声明 dsh.bundle 或带 cordis.patch.yml 的目录；name 必须等于
+    相对目录路径，manifest 里的名字才能对上 bundled-content.mjs 链接的 node_modules/<name>。
+    """
+    plugins = []
+    if not os.path.isdir(node_modules):
+        return plugins
+    for entry in sorted(os.listdir(node_modules)):
+        root = os.path.join(node_modules, entry)
+        if entry.startswith("@"):
+            candidates = [os.path.join(root, child) for child in sorted(os.listdir(root))] if os.path.isdir(root) else []
+        else:
+            candidates = [root]
+        for directory in candidates:
+            package_json = os.path.join(directory, "package.json")
+            if not os.path.isfile(package_json):
+                continue
+            with open(package_json, "rb") as f:
+                meta = json.load(f)
+            dsh = meta.get("dsh")
+            has_bundle = isinstance(dsh, dict) and dsh.get("bundle") not in (None, False)
+            if not has_bundle and not os.path.isfile(os.path.join(directory, "cordis.patch.yml")):
+                continue
+            name = meta.get("name")
+            version = meta.get("version")
+            relative = os.path.relpath(directory, node_modules).replace(os.sep, "/")
+            if name != relative:
+                raise SystemExit(f"bake_extras: plugin dir {relative} != package name {name!r}")
+            if not isinstance(version, str) or not version:
+                raise SystemExit(f"bake_extras: plugin {relative} has no version")
+            plugins.append((name, version))
+    return plugins
+
 
 def sha256_file(path):
     h = hashlib.sha256()
@@ -25,6 +75,32 @@ def sha256_file(path):
                 break
             h.update(b)
     return h.hexdigest()
+
+
+def write_skill_fingerprints(target):
+    """与 runtime/boot/bundled-content.mjs 的 skillFingerprint 保持同一算法。"""
+    root = os.path.join(target, "skills")
+    skills = {}
+    for name in sorted(os.listdir(root)):
+        directory = os.path.join(root, name)
+        if not os.path.isfile(os.path.join(directory, "SKILL.md")):
+            continue
+        files = []
+        for walk_root, _, walk_files in os.walk(directory):
+            for filename in walk_files:
+                if filename == ".dsh-bundled":
+                    continue
+                files.append(os.path.relpath(os.path.join(walk_root, filename), directory).replace(os.sep, "/"))
+        files.sort()
+        aggregate = hashlib.sha256()
+        for relative in files:
+            aggregate.update(relative.encode("utf-8") + b"\0")
+            with open(os.path.join(directory, relative), "rb") as source:
+                aggregate.update(source.read())
+            aggregate.update(b"\0")
+        skills[name] = {"files": files, "fp": aggregate.hexdigest()[:24]}
+    with open(os.path.join(root, ".dsh-bundled-fingerprints.json"), "w", encoding="utf-8") as out:
+        json.dump({"schema": 1, "skills": skills}, out, ensure_ascii=False, separators=(",", ":"))
 
 
 def drain(command, sink):
@@ -86,12 +162,72 @@ def main():
             tar.extractall(rootfs, filter="tar")
 
         target = os.path.join(rootfs, "opt/dsh-go/bundled")
-        with open(os.path.join(target, "manifest.json"), "rb") as f:
+        manifest_path = os.path.join(target, "manifest.json")
+        with open(manifest_path, "rb") as f:
             bundles = json.load(f)
+
+        # 仓库内的受控覆写：修正内置插件缺陷，每次打包时覆盖同样的 extras 版本。
+        overrides = os.path.join(os.path.dirname(os.path.abspath(__file__)), "overrides")
+        if os.path.isdir(overrides):
+            for walk_root, _, walk_files in os.walk(overrides):
+                for filename in walk_files:
+                    src = os.path.join(walk_root, filename)
+                    dst = os.path.join(target, os.path.relpath(src, overrides))
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    shutil.copy2(src, dst)
+
+        for key in ("bundles", "nonBundles"):
+            bundles[key] = [
+                entry for entry in bundles.get(key, [])
+                if entry.get("name") not in EXCLUDED_PLUGINS
+            ]
+        bundles["nativePlugins"] = [
+            name for name in bundles.get("nativePlugins", [])
+            if name not in EXCLUDED_PLUGINS
+        ]
+        bundles["compat"] = {
+            key: value for key, value in bundles.get("compat", {}).items()
+            if key.rsplit("@", 1)[0] not in EXCLUDED_PLUGINS
+        }
+        bundles["removed"] = sorted(set(bundles.get("removed", [])) | EXCLUDED_PLUGINS)
+        # 仓库里的本地插件（覆写 + 新增）也要进 manifest，否则启动时不会被挂载。
+        entries = bundles.setdefault("bundles", [])
+        local = local_bundles(os.path.join(overrides, "node_modules"))
+        compat = bundles.setdefault("compat", {})
+        dsh_version = bundles.get("dshVersion")
+        for name, version in local:
+            if name in EXCLUDED_PLUGINS:
+                continue
+            existing = next((entry for entry in entries if entry.get("name") == name), None)
+            if existing is None:
+                entries.append({"name": name, "version": version})
+            else:
+                existing["version"] = version
+            # 本地插件同样写 compatibility.json 的版本豁免，避免被 engines.dsh 上界拒绝加载。
+            if isinstance(dsh_version, str) and dsh_version:
+                key = f"{name}@{version}"
+                versions = compat.get(key) if isinstance(compat.get(key), list) else []
+                if dsh_version not in versions:
+                    versions.append(dsh_version)
+                compat[key] = versions
+        local_names = {name for name, _ in local if name not in EXCLUDED_PLUGINS}
+        bundles["removed"] = [name for name in bundles["removed"] if name not in local_names]
+        with open(manifest_path, "w", encoding="utf-8") as f:
+            json.dump(bundles, f, ensure_ascii=False, indent=1)
+            f.write("\n")
+
+        node_modules = os.path.join(target, "node_modules")
+        for name in EXCLUDED_PLUGINS:
+            package_path = os.path.join(node_modules, name)
+            if os.path.commonpath([node_modules, package_path]) != node_modules:
+                raise SystemExit("bake_extras: unsafe excluded package path " + name)
+            if os.path.isdir(package_path) and not os.path.islink(package_path):
+                shutil.rmtree(package_path)
         skills = [
             d for d in os.listdir(os.path.join(target, "skills"))
             if os.path.isfile(os.path.join(target, "skills", d, "SKILL.md"))
         ]
+        write_skill_fingerprints(target)
         print(
             f"bake_extras: {len(skills)} skills, {len(bundles.get('bundles', []))} bundles, "
             f"{len(bundles.get('nonBundles', []))} non-bundle plugins, "

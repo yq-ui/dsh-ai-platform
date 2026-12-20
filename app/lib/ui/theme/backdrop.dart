@@ -411,6 +411,7 @@ class _PackLook {
     this.imageBlur = 0,
     this.imageAlign = ThemeBackdropAlign.center,
     this.imageRepeat = false,
+    this.inkWash = false,
   });
 
   final ThemeGlowLayout glow;
@@ -437,6 +438,9 @@ class _PackLook {
 
   /// Tiled from the page's corner, a pixel of it a dp; else it covers the page.
   final bool imageRepeat;
+
+  /// The glacier theme's painted ink-wash mountains and water lines.
+  final bool inkWash;
 
   /// What [_packFramesProvider] is asked for.
   (FrameSource, _Soften?)? get key => source == null ? null : (source!, soften);
@@ -516,6 +520,7 @@ class _PackLook {
       imageBlur: s.backdropBlur,
       imageAlign: s.backdropAlign,
       imageRepeat: s.backdropRepeat,
+      inkWash: pack.id == ThemePack.glacierInkId,
     );
   }
 
@@ -534,6 +539,7 @@ class _PackLook {
     imageBlur: imageBlur,
     imageAlign: imageAlign,
     imageRepeat: imageRepeat,
+    inkWash: inkWash,
   );
 
   @override
@@ -551,7 +557,8 @@ class _PackLook {
       other.imageOpacity == imageOpacity &&
       other.imageBlur == imageBlur &&
       other.imageAlign == imageAlign &&
-      other.imageRepeat == imageRepeat;
+      other.imageRepeat == imageRepeat &&
+      other.inkWash == inkWash;
 
   @override
   int get hashCode => Object.hash(
@@ -568,6 +575,7 @@ class _PackLook {
     imageBlur,
     imageAlign,
     imageRepeat,
+    inkWash,
   );
 }
 
@@ -1641,6 +1649,7 @@ class _BackdropPainter extends CustomPainter {
       };
       _glow(canvas, center, longest * 0.55, color);
     }
+    if (pack?.inkWash ?? false) _paintInkWash(canvas, size);
     if (pack == null) return;
     final shown = pack.picture;
     if (shown?.image case final image?) {
@@ -1674,6 +1683,110 @@ class _BackdropPainter extends CustomPainter {
           stops: const [0, 1],
         ).createShader(bounds),
     );
+  }
+
+  /// Frozen peaks, quiet mist and a few water lines behind the translucent UI.
+  void _paintInkWash(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final dark = top.computeLuminance() < 0.45;
+    final rect = Offset.zero & size;
+    final peak = dark ? const Color(0xFF5B8EC9) : const Color(0xFF8CB9E8);
+    final haze = dark ? const Color(0xFF10263F) : const Color(0xFFF6FBFF);
+    final water = dark ? const Color(0xFF6CA5DD) : const Color(0xFF7EAEE0);
+
+    void ridge(Path path, double alpha) {
+      canvas.drawPath(
+        path,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              peak.withValues(alpha: alpha * 0.28),
+              peak.withValues(alpha: 0),
+            ],
+          ).createShader(rect),
+      );
+    }
+
+    // Far range near the top, where the header glass floats.
+    ridge(
+      Path()
+        ..moveTo(0, h * 0.26)
+        ..quadraticBezierTo(w * 0.10, h * 0.14, w * 0.22, h * 0.23)
+        ..quadraticBezierTo(w * 0.31, h * 0.07, w * 0.44, h * 0.21)
+        ..quadraticBezierTo(w * 0.55, h * 0.13, w * 0.67, h * 0.23)
+        ..quadraticBezierTo(w * 0.79, h * 0.09, w * 0.90, h * 0.20)
+        ..quadraticBezierTo(w * 0.96, h * 0.15, w, h * 0.19)
+        ..lineTo(w, 0)
+        ..lineTo(0, 0)
+        ..close(),
+      0.62,
+    );
+    ridge(
+      Path()
+        ..moveTo(0, h * 0.34)
+        ..quadraticBezierTo(w * 0.12, h * 0.24, w * 0.24, h * 0.32)
+        ..quadraticBezierTo(w * 0.38, h * 0.19, w * 0.51, h * 0.31)
+        ..quadraticBezierTo(w * 0.64, h * 0.22, w * 0.77, h * 0.32)
+        ..quadraticBezierTo(w * 0.90, h * 0.23, w, h * 0.30)
+        ..lineTo(w, h * 0.45)
+        ..lineTo(0, h * 0.45)
+        ..close(),
+      0.30,
+    );
+
+    // Soft mist over the horizon.
+    canvas.drawRect(
+      Rect.fromLTWH(0, h * 0.28, w, h * 0.20),
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            haze.withValues(alpha: 0),
+            haze.withValues(alpha: dark ? 0.22 : 0.50),
+            haze.withValues(alpha: 0),
+          ],
+        ).createShader(Rect.fromLTWH(0, h * 0.28, w, h * 0.20)),
+    );
+
+    // Distant water lines at the foot of the page.
+    final wave = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = 1.2
+      ..color = water.withValues(alpha: dark ? 0.16 : 0.20);
+    for (final f in [0.86, 0.90, 0.94]) {
+      final y = h * f;
+      final path = Path()
+        ..moveTo(-w * 0.08, y)
+        ..quadraticBezierTo(w * 0.15, y - 9, w * 0.34, y + 2)
+        ..quadraticBezierTo(w * 0.54, y + 10, w * 0.75, y - 2)
+        ..quadraticBezierTo(w * 0.90, y - 8, w * 1.08, y + 1);
+      canvas.drawPath(path, wave);
+    }
+
+    // A few ink-wash birds, left of the header.
+    final bird = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = 1.3
+      ..color = water.withValues(alpha: dark ? 0.28 : 0.36);
+    void fly(double x, double y, double s) {
+      canvas.drawPath(
+        Path()
+          ..moveTo(x - s, y + s * 0.34)
+          ..quadraticBezierTo(x - s * 0.45, y - s * 0.30, x, y)
+          ..quadraticBezierTo(x + s * 0.48, y - s * 0.35, x + s, y + s * 0.34),
+        bird,
+      );
+    }
+
+    fly(w * 0.16, h * 0.115, 13);
+    fly(w * 0.22, h * 0.095, 9);
+    fly(w * 0.27, h * 0.125, 7);
   }
 
   /// A pack's own picture over [page]: covering it (what doesn't fit cut off at [align]), or

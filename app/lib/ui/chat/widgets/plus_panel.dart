@@ -284,7 +284,32 @@ class _ThisChatCard extends ConsumerWidget {
           onTap: () => SheetNavigator.of(context).push((_) => SessionPermissionPage(sessionId: sessionId)),
         ),
         PlanModeRow(sessionId: sessionId),
+        _CompactRow(sessionId: sessionId),
       ],
+    );
+  }
+}
+
+/// 压缩上下文：一键 `/compact`。自动压缩默认开启,这里保留随时手动压一次的入口,
+/// 并把自动压缩开着这件事写在行里,不用翻设置才知道。
+class _CompactRow extends ConsumerWidget {
+  const _CompactRow({required this.sessionId});
+
+  final String sessionId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    return ListPageRow(
+      icon: AppIcons.compact,
+      title: l10n.chatCompactTitle,
+      subtitle: l10n.chatCompactHint,
+      value: l10n.chatCompactNow,
+      onTap: () {
+        final chat = ref.read(chatProvider(sessionId).notifier);
+        Navigator.of(context).pop();
+        unawaited(chat.runCommand('/compact'));
+      },
     );
   }
 }

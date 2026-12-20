@@ -13,6 +13,7 @@ import '../common/fade_in.dart';
 import '../common/pressable.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import '../theme/whale_girl_sprite.dart';
 import 'empty_actions.dart';
 import 'widgets/stream_row.dart' show StreamChevron;
 import 'widgets/whale_tail.dart';
@@ -430,6 +431,11 @@ class ChatEmptyState extends StatelessWidget {
     TextStyle glyphStyle(double size, Color color) =>
         theme.textTheme.displaySmall!.copyWith(fontSize: size * scale, height: 1.1, color: color);
     return switch (emptySpec.heroStyle) {
+      ThemeHeroStyle.whale when themeStyle.pack?.id == ThemePack.glacierInkId => WhaleGirlSprite(
+        pose: WhaleGirlPose.happy,
+        scale: compact ? 1.3 : 1.7,
+        animate: false,
+      ),
       ThemeHeroStyle.whale => WhaleTail(
         still: true,
         height: (compact ? 30 : 40) * scale,

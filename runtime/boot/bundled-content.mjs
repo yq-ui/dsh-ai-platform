@@ -18,14 +18,15 @@
 //      "did not activate"。把用户上报的坏插件留在启用位会让每次启动都失败，所以
 //      记到 profile 的 bundled-disabled.json 里，下次启动自动从 bundles 移出并记录原因。
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { cp, lstat, mkdir, readFile, readdir, readlink, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { existsSync, readFileSync } from 'node:fs';
+import { cp, lstat, mkdir, readFile, readdir, readlink, rename, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 const BLOCK_BEGIN = '# >>> dsh-ai-platform bundled plugins (managed)';
 const BLOCK_END = '# <<< dsh-ai-platform bundled plugins (managed)';
 const SKILL_MARKER = '.dsh-bundled';
 const DISABLED_FILE = 'bundled-disabled.json';
+const SKILL_CACHE_SCHEMA = 2;
 
 // home 不写死 /root/.dsh：iOS/鸿蒙与测试的 DSH_HOME 可能不同。
 function nonBundlePatch(home) {
@@ -49,6 +50,87 @@ async function present(path) {
   }
 }
 
+async function skillFiles(dir) {
+  const out = [];
+  async function walk(current, prefix) {
+    let entries;
+    try {
+      entries = await readdir(current, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (entry.name === SKILL_MARKER) continue;
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const full = join(current, entry.name);
+      if (entry.isDirectory()) await walk(full, rel);
+      else out.push(rel);
+    }
+  }
+  await walk(dir, '');
+  return out;
+}
+
+// 一个技能只读一遍：逐文件 hash 与整技能指纹由同一批内容产生。
+async function skillFingerprint(dir, files) {
+  const aggregate = createHash('sha256');
+  const fileFps = {};
+  for (const file of files) {
+    const perFile = createHash('sha256');
+    aggregate.update(file); aggregate.update('\0');
+    let data = null;
+    try { data = await readFile(join(dir, file)); } catch {}
+    if (data === null) { aggregate.update('<missing>'); fileFps[file] = '<missing>'; }
+    else { perFile.update(data); aggregate.update(data); fileFps[file] = perFile.digest('hex').slice(0, 24); }
+    aggregate.update('\0');
+  }
+  return { fp: aggregate.digest('hex').slice(0, 24), fileFps };
+}
+
+function statSignature(st) {
+  return { type: st.isFile() ? 'file' : st.isDirectory() ? 'dir' : st.isSymbolicLink() ? 'symlink' : 'other', size: st.size, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs };
+}
+
+function statMatchesValue(actual, expected) {
+  return Boolean(expected && actual.type === expected.type && actual.size === expected.size && Math.abs(actual.mtimeMs - expected.mtimeMs) <= 2 && Math.abs(actual.ctimeMs - expected.ctimeMs) <= 2);
+}
+
+async function statFiles(dir, files) {
+  const out = {};
+  for (const file of files) {
+    let st;
+    try { st = await stat(join(dir, file)); } catch { return null; }
+    out[file] = statSignature(st);
+  }
+  return out;
+}
+
+async function statMatches(dir, info) {
+  if (!info.stat) return false;
+  for (const file of info.files) {
+    let st;
+    try { st = await stat(join(dir, file)); } catch { return false; }
+    if (!statMatchesValue(statSignature(st), info.stat[file])) return false;
+  }
+  return true;
+}
+
+function markerTextFor(fp, contentVersion) {
+  return '由 dsh-ai-platform 内置（' + contentVersion + '）；sha256=' + fp + '；修改可能被新版本覆盖\n';
+}
+
+async function skillMarkerMatches(dst, info, contentVersion) {
+  let current;
+  try { current = await readFile(join(dst, SKILL_MARKER), 'utf8'); } catch { return false; }
+  return current.trim() === markerTextFor(info.fp, contentVersion).trim() && statMatches(dst, info);
+}
+
+function cachedSkill(saved, name, info) {
+  const entry = saved?.skills?.[name];
+  return entry && typeof entry === 'object' && entry.fp === info.fp ? entry : null;
+}
+
 /** 目标不存在才建软链；已存在同名软链且目标不同则改指；真实目录/文件保持不动。 */
 async function linkOrKeep(dest, target) {
   await mkdir(dirname(dest), { recursive: true });
@@ -67,35 +149,84 @@ async function linkOrKeep(dest, target) {
   return 'relinked';
 }
 
+function precomputedSkills(bundleRoot) {
+  try {
+    const raw = JSON.parse(readFileSync(join(bundleRoot, 'skills', '.dsh-bundled-fingerprints.json'), 'utf8'));
+    if (!raw || raw.schema !== 1 || !raw.skills || typeof raw.skills !== 'object') return null;
+    const out = new Map();
+    for (const [name, item] of Object.entries(raw.skills)) {
+      if (!item || typeof item.fp !== 'string' || !Array.isArray(item.files) || item.files.length === 0) return null;
+      const files = item.files.map((f) => typeof f === 'string' ? f : f && f.path);
+      if (files.some((f) => typeof f !== 'string')) return null;
+      out.set(name, { files, fp: item.fp });
+    }
+    return out;
+  } catch { return null; }
+}
+
 async function copySkills(home, bundleRoot, contentVersion) {
   const srcRoot = join(bundleRoot, 'skills');
   if (!existsSync(srcRoot)) return 0;
   const dstRoot = join(home, 'skills');
   await mkdir(dstRoot, { recursive: true });
-  // 标记里带上素材版本：同一版本每次启动不再重拷全部技能（388 个目录很慢）。
-  const markerText = `由 dsh-ai-platform 内置（${contentVersion}）；修改可能被新版本覆盖\n`;
-  let copied = 0;
+  const versionMarker = join(dstRoot, '.dsh-bundled-content');
+  let savedVersion = null;
+  try { savedVersion = JSON.parse(await readFile(versionMarker, 'utf8')); } catch {}
+  const packed = precomputedSkills(bundleRoot);
+  const skillDirs = [];
   for (const entry of await readdir(srcRoot, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
-    const src = join(srcRoot, entry.name);
-    if (!existsSync(join(src, 'SKILL.md'))) continue;
-    const dst = join(dstRoot, entry.name);
+    if (existsSync(join(srcRoot, entry.name, 'SKILL.md'))) skillDirs.push(entry.name);
+  }
+  skillDirs.sort();
+  const expected = new Map();
+  const bundleFingerprint = createHash('sha256').update('dsh-bundled-skills\0').update(contentVersion).update('\0');
+  for (const name of skillDirs) {
+    const src = join(srcRoot, name);
+    const packedInfo = packed?.get(name);
+    // The bundle is immutable while DSH runs; its build-time inventory is the
+    // authoritative list. Without it (source/dev checkouts) scan and hash once.
+    const files = packedInfo ? packedInfo.files : await skillFiles(src);
+    const built = packedInfo ?? await skillFingerprint(src, files);
+    const info = { files, fp: built.fp };
+    expected.set(name, info);
+    bundleFingerprint.update(name).update('\0').update(info.fp).update('\0').update(files.join('\0')).update('\0');
+  }
+  const bundleFp = bundleFingerprint.digest('hex').slice(0, 32);
+  if (savedVersion && savedVersion.schema === SKILL_CACHE_SCHEMA && savedVersion.version === contentVersion && savedVersion.fingerprint === bundleFp && savedVersion.skills && typeof savedVersion.skills === 'object') {
+    let allKnown = true;
+    for (const [name, info] of expected) {
+      const entry = cachedSkill(savedVersion, name, info);
+      if (!entry || !(await skillMarkerMatches(join(dstRoot, name), { ...info, stat: entry.stat }, contentVersion))) { allKnown = false; break; }
+    }
+    if (allKnown) return 0;
+  }
+  let copied = 0;
+  const skillsRecord = {};
+  for (const name of skillDirs) {
+    const src = join(srcRoot, name);
+    const dst = join(dstRoot, name);
     const marker = join(dst, SKILL_MARKER);
+    const info = expected.get(name);
     if (await present(dst)) {
       let current = null;
-      try {
-        current = await readFile(marker, 'utf8');
-      } catch {
-        current = null;
+      try { current = await readFile(marker, 'utf8'); } catch {}
+      if (current === null) continue;
+      const entry = cachedSkill(savedVersion, name, info);
+      if (entry && current.trim() === markerTextFor(info.fp, contentVersion).trim() &&
+          await statMatches(dst, { ...info, stat: entry.stat })) {
+        skillsRecord[name] = entry;
+        continue;
       }
-      if (current === null) continue; // 用户自己的同名技能，不动
-      if (current === markerText) continue; // 已是最新内置版本
       await rm(dst, { recursive: true, force: true });
     }
     await cp(src, dst, { recursive: true, dereference: true, force: true });
-    await writeFile(marker, markerText);
+    await writeFile(marker, markerTextFor(info.fp, contentVersion));
+    const copiedStat = await statFiles(dst, info.files);
+    skillsRecord[name] = { fp: info.fp, stat: copiedStat };
     copied += 1;
   }
+  try { await writeFile(versionMarker, JSON.stringify({ schema: SKILL_CACHE_SCHEMA, version: contentVersion, fingerprint: bundleFp, skills: skillsRecord }) + '\n'); } catch {}
   return copied;
 }
 
@@ -126,6 +257,39 @@ const KNOWN_BAD = new Map([
   ['dsh-ops', 'cordis 0.3 下读取 ctx.root 需要 inject，加载期抛错'],
 ]);
 
+// 用户在插件列表中明确划掉、不再内置的插件。旧安装的 profile 仍可能指向它们，
+// 启动时需要从 bundles / dependencies 中剔除，避免加载已删除的目录。
+const REMOVED_PLUGINS = new Set([
+  'dsh-transcript-import',
+  'dsh-wechat-claw',
+  'local-ai-group',
+  'local-bot-team',
+  'local-hubcodex-balance',
+  'local-team-prompt',
+  '@cocofhu/anime-find',
+  'ds-bot',
+  'dsh-ops',
+]);
+
+// 只清理由 bundleRoot 指向的软链；用户真实目录/文件不删除。
+function isBundleTarget(target, bundleRoot) {
+  const root = bundleRoot.endsWith('/') ? bundleRoot : `${bundleRoot}/`;
+  return target === bundleRoot || target.startsWith(root);
+}
+
+async function unlinkBundledLink(dest, bundleRoot) {
+  try {
+    const st = await lstat(dest);
+    if (!st.isSymbolicLink()) return false;
+    const target = await readlink(dest);
+    if (!isBundleTarget(target, bundleRoot)) return false;
+    await unlink(dest);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function registerPlugins(profileDir, bundleRoot, manifest, knownBad = KNOWN_BAD) {
   const modules = join(profileDir, 'node_modules');
   await mkdir(modules, { recursive: true });
@@ -142,6 +306,12 @@ async function registerPlugins(profileDir, bundleRoot, manifest, knownBad = KNOW
   const disabledFile = join(profileDir, DISABLED_FILE);
   const disabled = await readJson(disabledFile, null);
   const bad = new Map(knownBad);
+  for (const name of manifest.removed ?? []) {
+    if (!bad.has(name)) bad.set(name, '已在构建时按要求移除');
+  }
+  for (const name of REMOVED_PLUGINS) {
+    if (!bad.has(name)) bad.set(name, '已在构建时按要求移除');
+  }
   for (const [name, reason] of Object.entries(disabled?.bad ?? {})) {
     if (!bad.has(name)) bad.set(name, String(reason));
   }
@@ -151,9 +321,16 @@ async function registerPlugins(profileDir, bundleRoot, manifest, knownBad = KNOW
     removed.push(name);
     return false;
   });
+  for (const name of bad.keys()) {
+    if (Object.hasOwn(pkg.dependencies, name)) delete pkg.dependencies[name];
+  }
+  for (const name of bad.keys()) {
+    await unlinkBundledLink(join(modules, name), bundleRoot);
+  }
 
   const registered = [];
   const register = async (entry, asBundle) => {
+    if (bad.has(entry.name)) return;
     const target = join(bundleRoot, 'node_modules', entry.name);
     if (!existsSync(target)) return;
     await linkOrKeep(join(modules, entry.name), target);
@@ -213,9 +390,18 @@ async function materialize(home, bundleRoot, manifest) {
     if (existsSync(target)) await linkOrKeep(dest, target);
   }
   await mkdir(join(root, 'workspace', 'image-motion'), { recursive: true });
-  for (const name of manifest.nativePlugins ?? []) {
+  const nativeDir = join(home, 'dsh-go', 'plugins');
+  // 先清掉已不在当前 manifest 的原生插件旧链接；只删由 bundleRoot 指向的软链，用户真目录保留。
+  const keepNative = new Set(manifest.nativePlugins ?? []);
+  if (existsSync(nativeDir)) {
+    for (const entry of await readdir(nativeDir, { withFileTypes: true })) {
+      if (keepNative.has(entry.name)) continue;
+      await unlinkBundledLink(join(nativeDir, entry.name), bundleRoot);
+    }
+  }
+  for (const name of keepNative) {
     const target = join(bundleRoot, 'node_modules', name);
-    if (existsSync(target)) await linkOrKeep(join(home, 'dsh-go', 'plugins', name), target);
+    if (existsSync(target)) await linkOrKeep(join(nativeDir, name), target);
   }
 }
 

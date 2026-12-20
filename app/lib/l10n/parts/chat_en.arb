@@ -611,5 +611,59 @@
         "type": "String"
       }
     }
-  }
+  },
+  "thinkingModeTitle": "Thinking mode",
+  "thinkingModeSubtitle": "Control thinking effort for all chats and teams",
+  "thinkingModeSwitch": "Master switch",
+  "thinkingModeOff": "Follow model defaults",
+  "thinkingModeLevelLow": "Low",
+  "thinkingModeLevelMedium": "Medium",
+  "thinkingModeLevelHigh": "High",
+  "thinkingModeLevelXhigh": "Extra high",
+  "thinkingModeLevelMax": "Max",
+  "thinkingModeActiveHint": "Thinking mode master: {level}",
+  "@thinkingModeActiveHint": {
+    "placeholders": {
+      "level": {
+        "type": "String"
+      }
+    }
+  },
+  "thinkingModeLockedHint": "Adjust thinking effort in Settings while the master switch is on",
+  "contextSaverTitle": "Auto-compaction & context saver",
+  "contextSaverSubtitle": "Compact long sessions to cut context size and token use",
+  "contextSaverAutoCompact": "Auto-compaction",
+  "contextSaverRounds": "Compaction interval (model replies)",
+  "contextSaverRoundsValue": "{count} replies",
+  "@contextSaverRoundsValue": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "contextSaverThreshold": "Context pressure threshold",
+  "contextSaverThresholdValue": "{percent}%",
+  "@contextSaverThresholdValue": {
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      }
+    }
+  },
+  "contextSaverTeamNote": "Also applies to team sessions: members inherit the master thinking level and long sessions compact automatically",
+  "settingsThinkingContext": "Thinking & context"
+  ,"chatCompactTitle": "Compact context"
+  ,"chatCompactNow": "Compact now"
+  ,"chatCompactHint": "Auto-compaction is on by default and also runs at its threshold; compact manually anytime"
+  ,"chatLoadEarlier": "Load earlier",
+  "chatThinkingModeTitle": "Thinking mode",
+  "chatThinkingModeHint": "When on, chats and team members use this level, mapped to each model's available efforts.",
+  "chatThinkingLevelLow": "Low",
+  "chatThinkingLevelMedium": "Medium",
+  "chatThinkingLevelHigh": "High",
+  "chatThinkingLevelXhigh": "Extra high",
+  "chatThinkingLevelMax": "Max",
+  "botsCompactAll": "Compact idle members",
+  "botsCompactAllDone": "Compaction requested"
 }

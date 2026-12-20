@@ -74,7 +74,7 @@ final jobsProvider = StreamProvider.autoDispose.family<List<JobInfo>, String>((r
 final skillsProvider = FutureProvider.autoDispose.family<List<SkillInfo>?, String>((ref, sessionId) async {
   final client = _client(ref);
   if (client == null) return null;
-  _refreshOn(ref, client, const {'commands/change', 'plugin-manager/changed'});
+  _refreshOn(ref, client, const {'skills/change', 'commands/change', 'agent-preset/selected', 'plugin-manager/changed'});
   final skills = await client.listSkills(sessionId);
   return skills..sort((a, b) => a.name.compareTo(b.name));
 });

@@ -1821,6 +1821,15 @@ class L10nEn extends L10n {
   String get activityTipOhosWidget => 'Pin Companion card to home screen';
 
   @override
+  String get activityUsageAutoCompact => 'Auto-compact';
+
+  @override
+  String get activityUsageAutoCompactHint => 'Compacts an idle session once its context reaches the threshold, cutting tokens for later requests (chat and team sessions).';
+
+  @override
+  String get activityUsageAutoCompactThreshold => 'Threshold';
+
+  @override
   String get androidShellTitle => 'Android Shell';
 
   @override
@@ -5711,6 +5720,111 @@ class L10nEn extends L10n {
   String chatHtmlFixMessage(String title, String errors) {
     return 'The page “$title” hit errors:\n$errors\nPlease fix them and give the complete HTML again.';
   }
+
+  @override
+  String get thinkingModeTitle => 'Thinking mode';
+
+  @override
+  String get thinkingModeSubtitle => 'Control thinking effort for all chats and teams';
+
+  @override
+  String get thinkingModeSwitch => 'Master switch';
+
+  @override
+  String get thinkingModeOff => 'Follow model defaults';
+
+  @override
+  String get thinkingModeLevelLow => 'Low';
+
+  @override
+  String get thinkingModeLevelMedium => 'Medium';
+
+  @override
+  String get thinkingModeLevelHigh => 'High';
+
+  @override
+  String get thinkingModeLevelXhigh => 'Extra high';
+
+  @override
+  String get thinkingModeLevelMax => 'Max';
+
+  @override
+  String thinkingModeActiveHint(String level) {
+    return 'Thinking mode master: $level';
+  }
+
+  @override
+  String get thinkingModeLockedHint => 'Adjust thinking effort in Settings while the master switch is on';
+
+  @override
+  String get contextSaverTitle => 'Auto-compaction & context saver';
+
+  @override
+  String get contextSaverSubtitle => 'Compact long sessions to cut context size and token use';
+
+  @override
+  String get contextSaverAutoCompact => 'Auto-compaction';
+
+  @override
+  String get contextSaverRounds => 'Compaction interval (model replies)';
+
+  @override
+  String contextSaverRoundsValue(int count) {
+    return '$count replies';
+  }
+
+  @override
+  String get contextSaverThreshold => 'Context pressure threshold';
+
+  @override
+  String contextSaverThresholdValue(int percent) {
+    return '$percent%';
+  }
+
+  @override
+  String get contextSaverTeamNote => 'Also applies to team sessions: members inherit the master thinking level and long sessions compact automatically';
+
+  @override
+  String get settingsThinkingContext => 'Thinking & context';
+
+  @override
+  String get chatCompactTitle => 'Compact context';
+
+  @override
+  String get chatCompactNow => 'Compact now';
+
+  @override
+  String get chatCompactHint => 'Auto-compaction is on by default and also runs at its threshold; compact manually anytime';
+
+  @override
+  String get chatLoadEarlier => 'Load earlier';
+
+  @override
+  String get chatThinkingModeTitle => 'Thinking mode';
+
+  @override
+  String get chatThinkingModeHint => 'When on, chats and team members use this level, mapped to each model\'s available efforts.';
+
+  @override
+  String get chatThinkingLevelLow => 'Low';
+
+  @override
+  String get chatThinkingLevelMedium => 'Medium';
+
+  @override
+  String get chatThinkingLevelHigh => 'High';
+
+  @override
+  String get chatThinkingLevelXhigh => 'Extra high';
+
+  @override
+  String get chatThinkingLevelMax => 'Max';
+
+  @override
+  String get botsCompactAll => 'Compact idle members';
+
+  @override
+  String get botsCompactAllDone => 'Compaction requested';
 
   @override
   String get commonCancel => 'Cancel';

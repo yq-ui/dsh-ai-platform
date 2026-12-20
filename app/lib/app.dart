@@ -24,6 +24,8 @@ import 'state/locale_state.dart';
 import 'state/notify_state.dart' show notifyChannelProvider;
 import 'state/star_prompt.dart' show starPromptGateProvider, starPromptProvider;
 import 'state/talk_days_state.dart' show talkDaysProvider;
+import 'state/thinking_mode_state.dart' show thinkingModeApplierProvider;
+import 'state/context_policy_sync_state.dart' show contextPolicySyncProvider;
 import 'state/tile_style_state.dart';
 import 'state/visit_days_state.dart' show visitDaysProvider;
 import 'ui/chat/dsh_ui/dsh_ui_model.dart' show DshUiAppAccent;
@@ -222,6 +224,10 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     if (widget.home == null) ref.watch(remoteBackgroundProvider);
+    // Applies the master 思考模式 level to every listed chat and team session.
+    ref.watch(thinkingModeApplierProvider);
+    // Mirrors 思考模式 and 自动压缩 into the Host's shared context-policy.json.
+    ref.watch(contextPolicySyncProvider);
     // Only Android's native phone control knows her sessions.
     if (Platform.isAndroid) {
       ref.watch(companionPhoneSessionsBridgeProvider);

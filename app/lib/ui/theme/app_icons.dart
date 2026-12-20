@@ -50,6 +50,10 @@ abstract final class AppIcons {
   static const keyRight = DshGlyphs.caretRight;
   static const enterKey = DshGlyphs.arrowElbowDownLeft;
 
+  /// Linux 桌面工具条的屏幕键盘与指针模式。
+  static const keyboard = DshGlyphs.cursorText;
+  static const pointer = DshGlyphs.handPointing;
+
   /// 翻页(插件轮播):上一页 / 下一页。上一页在从右往左的语言里要镜像着画。
   static const pagePrevious = DshGlyphs.caretLeft;
   static const pageNext = DshGlyphs.caretRight;

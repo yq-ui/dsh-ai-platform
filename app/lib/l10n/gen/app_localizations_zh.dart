@@ -1742,6 +1742,15 @@ class L10nZh extends L10n {
   String get activityTipOhosWidget => '加伙伴小屋桌面卡片，一键进小屋';
 
   @override
+  String get activityUsageAutoCompact => '自动压缩';
+
+  @override
+  String get activityUsageAutoCompactHint => '空闲且上下文占用达到阈值时自动压缩，降低后续请求的 token 消耗（聊天与团队会话通用）。';
+
+  @override
+  String get activityUsageAutoCompactThreshold => '触发阈值';
+
+  @override
   String get androidShellTitle => 'Android Shell';
 
   @override
@@ -5381,6 +5390,111 @@ class L10nZh extends L10n {
   String chatHtmlFixMessage(String title, String errors) {
     return '网页「$title」运行出错：\n$errors\n请修复后重新给出完整的 HTML。';
   }
+
+  @override
+  String get thinkingModeTitle => '思考模式';
+
+  @override
+  String get thinkingModeSubtitle => '总控所有对话与团队的思考强度';
+
+  @override
+  String get thinkingModeSwitch => '总控开关';
+
+  @override
+  String get thinkingModeOff => '跟随模型默认';
+
+  @override
+  String get thinkingModeLevelLow => '低';
+
+  @override
+  String get thinkingModeLevelMedium => '中';
+
+  @override
+  String get thinkingModeLevelHigh => '高';
+
+  @override
+  String get thinkingModeLevelXhigh => '极高';
+
+  @override
+  String get thinkingModeLevelMax => '最高';
+
+  @override
+  String thinkingModeActiveHint(String level) {
+    return '当前由思考模式总控：$level';
+  }
+
+  @override
+  String get thinkingModeLockedHint => '总控开启时由设置统一调整思考强度';
+
+  @override
+  String get contextSaverTitle => '自动压缩与上下文节省';
+
+  @override
+  String get contextSaverSubtitle => '自动压缩长会话，减少上下文长度与 token 消耗';
+
+  @override
+  String get contextSaverAutoCompact => '自动压缩';
+
+  @override
+  String get contextSaverRounds => '自动压缩间隔（模型回复轮数）';
+
+  @override
+  String contextSaverRoundsValue(int count) {
+    return '$count 轮';
+  }
+
+  @override
+  String get contextSaverThreshold => '上下文占用阈值';
+
+  @override
+  String contextSaverThresholdValue(int percent) {
+    return '$percent%';
+  }
+
+  @override
+  String get contextSaverTeamNote => '同时作用于团队会话：成员继承总控思考强度，长会话自动压缩';
+
+  @override
+  String get settingsThinkingContext => '思考与上下文';
+
+  @override
+  String get chatCompactTitle => '压缩上下文';
+
+  @override
+  String get chatCompactNow => '立即压缩';
+
+  @override
+  String get chatCompactHint => '自动压缩默认开启，达到阈值会自动压缩；也可以随时手动压缩';
+
+  @override
+  String get chatLoadEarlier => '加载更早';
+
+  @override
+  String get chatThinkingModeTitle => '思考模式';
+
+  @override
+  String get chatThinkingModeHint => '开启后，聊天与团队成员统一按此档位思考，并按各自模型自动映射可用档位。';
+
+  @override
+  String get chatThinkingLevelLow => '低';
+
+  @override
+  String get chatThinkingLevelMedium => '中';
+
+  @override
+  String get chatThinkingLevelHigh => '高';
+
+  @override
+  String get chatThinkingLevelXhigh => '极高';
+
+  @override
+  String get chatThinkingLevelMax => '最高';
+
+  @override
+  String get botsCompactAll => '压缩空闲成员上下文';
+
+  @override
+  String get botsCompactAllDone => '已发送压缩请求';
 
   @override
   String get commonCancel => '取消';
@@ -31529,7 +31643,7 @@ class L10nZh extends L10n {
   }
 
   @override
-  String get viewModelThinkingXhigh => '超高';
+  String get viewModelThinkingXhigh => '极高';
 
   @override
   String viewUiDialectWebOnly(String kind) {

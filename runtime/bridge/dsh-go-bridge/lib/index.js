@@ -69,6 +69,7 @@ const SESSIONS_ROOT = `${PREFIX}/v1/sessions`;
 const SPEECH_ROOT = `${PREFIX}/v1/speech`;
 const COMPANION_ROOT = `${PREFIX}/v1/companion`;
 const COMPANION_TASKS_ROOT = `${COMPANION_ROOT}/tasks`;
+const CONTEXT_POLICY_BASE = `${PREFIX}/v1/context-policy`;
 
 // Keep 503 unavailable bodies lightweight so plugin-config.js and session-deletion.js
 // can be lazily imported on their first matching request.
@@ -86,6 +87,15 @@ function pluginConfigUnavailable(req) {
     const path = new URL(req.url ?? "/", "http://dsh-go.invalid").pathname;
     if (path === PLUGIN_CONFIG_BASE || path.startsWith(`${PLUGIN_CONFIG_BASE}/`)) {
       return { v: 1, error: { code: "host-unavailable", message: "主机配置服务暂不可用，请稍后重试。" } };
+    }
+  } catch {}
+}
+
+function contextPolicyUnavailable(req) {
+  try {
+    const path = new URL(req.url ?? "/", "http://dsh-go.invalid").pathname;
+    if (path === CONTEXT_POLICY_BASE || path.startsWith(`${CONTEXT_POLICY_BASE}/`)) {
+      return { v: 1, error: { code: "host-unavailable", message: "主机上下文策略服务暂不可用，请稍后重试。" } };
     }
   } catch {}
 }
@@ -241,7 +251,7 @@ function installFallbackGuard(webCtx, open) {
       handler: async (req, res, peer) => {
         const status = rejectionOf(webCtx, req);
         if (status !== undefined) {
-          const unavailable = status === 503 && (sessionDeletionUnavailable(req) || pluginConfigUnavailable(req));
+          const unavailable = status === 503 && (sessionDeletionUnavailable(req) || pluginConfigUnavailable(req) || contextPolicyUnavailable(req));
           res.writeHead(status, { "cache-control": "no-store", "content-type": unavailable ? "application/json; charset=utf-8" : "text/plain; charset=utf-8", "x-dsh-go-guard": "reject" });
           res.end(req.method === "HEAD" ? undefined : unavailable ? JSON.stringify(unavailable) : `${STATUS_CODES[status]}\n`);
           return;
@@ -492,6 +502,7 @@ export function apply(ctx, config) {
     let webDisposed = false;
     let pluginConfigPromise;
     let sessionDeletionPromise;
+    let contextPolicyPromise;
     let speechRoutes;
     let speechRoutesPromise;
     let companionRoutes;
@@ -503,6 +514,9 @@ export function apply(ctx, config) {
         return service;
       })
       .catch((error) => { pluginConfigPromise = undefined; throw error; });
+    const getContextPolicy = () => contextPolicyPromise ??= import("./context-policy.js")
+      .then(({ createContextPolicy }) => createContextPolicy(webCtx, { readBody, send }))
+      .catch((error) => { contextPolicyPromise = undefined; throw error; });
     const getSessionDeletion = () => sessionDeletionPromise ??= import("./session-deletion.js")
       .then(({ createSessionDeletion }) => createSessionDeletion(webCtx, { readBody, send }))
       .catch((error) => { sessionDeletionPromise = undefined; throw error; });
@@ -555,7 +569,7 @@ export function apply(ctx, config) {
 
     const handler = async (req, res, peer) => {
       const rejection = rejectionOf(webCtx, req, peer);
-      if (rejection !== undefined) return send(res, rejection, rejection === 503 && (sessionDeletionUnavailable(req) || pluginConfigUnavailable(req)) || STATUS_CODES[rejection]);
+      if (rejection !== undefined) return send(res, rejection, rejection === 503 && (sessionDeletionUnavailable(req) || pluginConfigUnavailable(req) || contextPolicyUnavailable(req)) || STATUS_CODES[rejection]);
       const url = new URL(req.url ?? "/", "http://dsh-go.invalid");
       const path = url.pathname;
       if (execHostRoutes.handle(req, res, path)) return;
@@ -568,6 +582,16 @@ export function apply(ctx, config) {
       }
       if (path === `${SESSIONS_ROOT}/deletion` || path === `${SESSIONS_ROOT}/delete`) {
         if (await (await getSessionDeletion()).handle(req, res, path)) return;
+      }
+      if (path === CONTEXT_POLICY_BASE || path.startsWith(`${CONTEXT_POLICY_BASE}/`)) {
+        if (req.method === "POST" && (req.aborted || (req.destroyed && !req.complete))) return;
+        try {
+          if (await (await getContextPolicy()).handle(req, res, path)) return;
+        } catch (error) {
+          webCtx.logger?.warn?.(error);
+          if (!res.headersSent) send(res, 503, contextPolicyUnavailable(req) ?? { v: 1, error: { code: "host-unavailable", message: "主机上下文策略服务暂不可用，请稍后重试。" } });
+          return;
+        }
       }
       if (path === PLUGIN_CONFIG_BASE || path.startsWith(`${PLUGIN_CONFIG_BASE}/`)) {
         if (req.method === "POST" && (req.aborted || (req.destroyed && !req.complete))) return;

@@ -1069,5 +1069,59 @@
         "type": "String"
       }
     }
-  }
+  },
+  "thinkingModeTitle": "思考模式",
+  "thinkingModeSubtitle": "总控所有对话与团队的思考强度",
+  "thinkingModeSwitch": "总控开关",
+  "thinkingModeOff": "跟随模型默认",
+  "thinkingModeLevelLow": "低",
+  "thinkingModeLevelMedium": "中",
+  "thinkingModeLevelHigh": "高",
+  "thinkingModeLevelXhigh": "极高",
+  "thinkingModeLevelMax": "最高",
+  "thinkingModeActiveHint": "当前由思考模式总控：{level}",
+  "@thinkingModeActiveHint": {
+    "placeholders": {
+      "level": {
+        "type": "String"
+      }
+    }
+  },
+  "thinkingModeLockedHint": "总控开启时由设置统一调整思考强度",
+  "contextSaverTitle": "自动压缩与上下文节省",
+  "contextSaverSubtitle": "自动压缩长会话，减少上下文长度与 token 消耗",
+  "contextSaverAutoCompact": "自动压缩",
+  "contextSaverRounds": "自动压缩间隔（模型回复轮数）",
+  "contextSaverRoundsValue": "{count} 轮",
+  "@contextSaverRoundsValue": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "contextSaverThreshold": "上下文占用阈值",
+  "contextSaverThresholdValue": "{percent}%",
+  "@contextSaverThresholdValue": {
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      }
+    }
+  },
+  "contextSaverTeamNote": "同时作用于团队会话：成员继承总控思考强度，长会话自动压缩",
+  "settingsThinkingContext": "思考与上下文"
+  ,"chatCompactTitle": "压缩上下文"
+  ,"chatCompactNow": "立即压缩"
+  ,"chatCompactHint": "自动压缩默认开启，达到阈值会自动压缩；也可以随时手动压缩"
+  ,"chatLoadEarlier": "加载更早",
+  "chatThinkingModeTitle": "思考模式",
+  "chatThinkingModeHint": "开启后，聊天与团队成员统一按此档位思考，并按各自模型自动映射可用档位。",
+  "chatThinkingLevelLow": "低",
+  "chatThinkingLevelMedium": "中",
+  "chatThinkingLevelHigh": "高",
+  "chatThinkingLevelXhigh": "极高",
+  "chatThinkingLevelMax": "最高",
+  "botsCompactAll": "压缩空闲成员上下文",
+  "botsCompactAllDone": "已发送压缩请求"
 }

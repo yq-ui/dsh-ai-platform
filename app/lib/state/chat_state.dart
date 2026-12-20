@@ -15,6 +15,7 @@ import '../usage/usage_stats.dart';
 import 'attachments.dart';
 import 'chat_error_text.dart';
 import 'connection_state.dart';
+import 'context_saver_state.dart';
 import 'hosts_state.dart';
 import 'models_state.dart';
 import 'notify_state.dart' show appForegroundProvider, callChatProvider;
@@ -22,6 +23,8 @@ import 'run_pulse.dart';
 import 'sessions_state.dart';
 import 'session_detail_state.dart';
 import 'talk_days_state.dart';
+import 'thinking_mode_state.dart';
+import 'usage_state.dart';
 
 part 'chat_compaction.dart';
 
@@ -563,6 +566,12 @@ class ChatController extends Notifier<ChatState> {
   Object _approvalScope = Object();
   final _commands = CommandLog();
   _RemoteCompaction? _compaction;
+
+  /// Context auto-compaction: token count a compaction was last started at,
+  /// and whether one is running. [autoCompactGrowth] prevents a loop when a
+  /// compaction cannot shrink the session below the threshold.
+  int? _autoCompactMark;
+  bool _autoCompactRunning = false;
   var _localCommands = 0;
 
   /// A send whose outcome is unknown (the connection dropped mid-call).
@@ -669,6 +678,7 @@ class ChatController extends Notifier<ChatState> {
     ref.onCancel(releaseLater);
     ref.onResume(() => release?.cancel());
     final client = ref.watch(activeConnectionProvider.select((c) => c.value?.client));
+    ref.watch(thinkingModeApplierProvider);
     ref.onDispose(() {
       // Invalidation runs before a lazy rebuild replaces the still-mounted Ref.
       _modelChange = null;
@@ -689,6 +699,8 @@ class ChatController extends Notifier<ChatState> {
     _compaction = null;
     _commands.removeWhere((_, command) => command is CompactNotice);
     if (client == null) return _retained(loading: false);
+    ref.listen(contextSaverProvider, (_, _) => _maybeAutoCompact());
+    ref.listen(sessionUsageProvider(sessionId), (_, _) => _maybeAutoCompact());
     if (client.carrier case final RemoteTunnelCarrier carrier) {
       _compaction = _RemoteCompaction(ref, carrier, sessionId, (notice) {
         _commands[notice.id] = notice;
@@ -744,6 +756,10 @@ class ChatController extends Notifier<ChatState> {
   /// How long the app may be out of sight before a running conversation on a
   /// remote host stops streaming tokens ([_quiet]).
   static const quietAfter = Duration(seconds: 30);
+  // 首屏与翻页共用同一窗口：至少 50 条、回到 2 轮之前，单次上限 500 条。
+  // 会话再长，首屏与每次补页的请求量都不随总长度增长。
+  static const _historyWindow = TurnWindow(50, 2);
+  static const _historyMaxMessages = 500;
   Timer? _awayTimer;
   bool _awayLong = false;
 
@@ -909,6 +925,8 @@ class ChatController extends Notifier<ChatState> {
           sessionId,
           options: WatchOptions(
             assistantStream: !_quiet,
+            turnWindow: _historyWindow,
+            maxMessages: _historyMaxMessages,
             includeSyncEvents: true,
             activate: true,
             activationAllowed: () {
@@ -1183,6 +1201,68 @@ class ChatController extends Notifier<ChatState> {
 
   List<CommandNotice> _commandList() => _commands.view;
 
+  /// Starts a `/compact` once an idle session reaches the configured context
+  /// threshold. [autoCompactGrowth] keeps it from repeating until the session
+  /// has grown again after the last compaction.
+  void _maybeAutoCompact() {
+    if (!ref.mounted || _autoCompactRunning) return;
+    final saver = ref.read(contextSaverProvider);
+    if (!saver.autoCompact) return;
+    if (state.running) return;
+    final usage = ref.read(sessionUsageProvider(sessionId));
+    if (!shouldAutoCompact(saver, usage, running: state.running)) return;
+    final window = usage.contextWindow;
+    final tokens = usage.contextTokens;
+    if (window == null || tokens == null) return;
+    final mark = _autoCompactMark;
+    if (mark != null) {
+      if (tokens <= mark) {
+        // The compaction landed (or nothing changed): wait for real growth.
+        if (tokens < mark) _autoCompactMark = tokens;
+        return;
+      }
+      if (tokens - mark < autoCompactGrowth(window)) return;
+    }
+    _autoCompactMark = tokens;
+    unawaited(_runAutoCompact());
+  }
+
+  Future<void> _runAutoCompact() async {
+    _autoCompactRunning = true;
+    try {
+      await runCommand('/compact');
+    } catch (_) {
+      // The next pressure update retries after the growth guard allows it.
+    } finally {
+      _autoCompactRunning = false;
+    }
+  }
+
+  /// Puts this session on the master thinking level before a send when the
+  /// applier has not done it yet. A rejected effort never blocks the send.
+  Future<void> _ensureThinkingEffort(DshClient client) async {
+    final mode = ref.read(thinkingModeProvider);
+    if (!mode.enabled) return;
+    final selection = _model;
+    if (selection == null) return;
+    final catalog = ref.read(modelCatalogProvider).value;
+    final desired = applyThinkingMode(selection, findModel(catalog, selection), mode);
+    if (desired.reasoningEffort == selection.reasoningEffort) return;
+    try {
+      final result = await client.setModelResult(
+        sessionId,
+        provider: desired.provider,
+        model: desired.model,
+        reasoningEffort: desired.reasoningEffort,
+      );
+      if (!ref.mounted || !identical(client, _client)) return;
+      _model = result.selected;
+      state = state.copyWith(model: result.selected);
+    } catch (_) {
+      // Keep the host's previous selection; the message still goes out.
+    }
+  }
+
   /// Only a bare `/compact` on an opted-in Remote Host bypasses
   /// `commands/execute`; either path reports inline as a [CommandNotice].
   Future<bool> runCommand(String line) async {
@@ -1350,6 +1430,7 @@ class ChatController extends Notifier<ChatState> {
       conversationContinuation: _canControl ? _conversationContinuation : null,
       clockSkew: _skew ?? Duration.zero,
     );
+    _maybeAutoCompact();
   }
 
   List<ApprovalRequest> _pendingApprovalsList() {
@@ -1458,6 +1539,7 @@ class ChatController extends Notifier<ChatState> {
     final body = verbatim ? text : trimmed;
     if (!_canControl && (mode == SendMode.interrupt || !await waitForSync())) return false;
     if (!ref.mounted || !identical(client, _client) || !_canControl) return false;
+    await _ensureThinkingEffort(client);
     final operation = _ChatOperation(ref, client, _syncScope);
     final content = _contentKey(body, attachments);
     final retrying = originalRequestId != null || _unsettled?.content == content;
@@ -2334,16 +2416,21 @@ class ChatController extends Notifier<ChatState> {
         identical(_client, client) &&
         identical(client.mux.generation, generation) &&
         identical(_modelChange, attempt);
+    final effective = applyThinkingMode(
+      selection,
+      findModel(ref.read(modelCatalogProvider).value, selection),
+      ref.read(thinkingModeProvider),
+    );
     final previous = _model;
-    _model = selection;
-    state = state.copyWith(model: selection);
+    _model = effective;
+    state = state.copyWith(model: effective);
     try {
       if (!current()) return false;
       final result = await client.setModelResult(
         sessionId,
-        provider: selection.provider,
-        model: selection.model,
-        reasoningEffort: selection.reasoningEffort,
+        provider: effective.provider,
+        model: effective.model,
+        reasoningEffort: effective.reasoningEffort,
       );
       if (!current()) return false;
       _model = result.selected;
@@ -2422,8 +2509,8 @@ class ChatController extends Notifier<ChatState> {
         sessionId,
         throughSeq: _transcript.newestSeq ?? oldest,
         beforeSeq: oldest,
-        maxMessages: 500,
-        turnWindow: const TurnWindow(50, 2),
+        maxMessages: _historyMaxMessages,
+        turnWindow: _historyWindow,
       );
       if (!current()) return;
       _transcript.prependHistory(page);

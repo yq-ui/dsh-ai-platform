@@ -17,6 +17,8 @@ import '../../state/connection_state.dart';
 import '../../state/models_state.dart';
 import '../../state/plugins_state.dart';
 import '../../state/sessions_state.dart';
+import '../../state/thinking_mode_state.dart';
+import '../../state/usage_state.dart';
 import '../chat/model_sheet.dart' show modelShortName;
 import '../chat/widgets/live_clock.dart' show runClock;
 import '../common/app_sheet.dart';
@@ -260,6 +262,7 @@ class _TeamView extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final sessions = ref.watch(hostSessionsProvider);
+    ref.watch(teamThinkingModeProvider(leadId));
     final members = teamMembers(team, sessions);
     final leadTitle = sessions[leadId]?.title?.trim();
     final running = members.where((m) => m.running).length;
@@ -394,6 +397,25 @@ class _MembersTab extends ConsumerWidget {
   final String currentId;
   final ValueChanged<TeamMember> onOpen;
 
+  /// Asks every idle, non-lead member with context in use to compact now.
+  Future<void> _compactIdleMembers(BuildContext context, WidgetRef ref) async {
+    final conn = ref.read(activeConnectionProvider).value;
+    if (conn == null) return;
+    final client = conn.client;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    for (final view in members) {
+      if (view.member.lead || view.running || view.member.phase != 'active') continue;
+      final usage = ref.read(sessionUsageProvider(view.member.id));
+      if ((usage.contextFraction ?? 0) <= 0) continue;
+      try {
+        await client.executeCommand(view.member.id, '/compact');
+      } catch (_) {
+        // A member that cannot compact right now is skipped; others continue.
+      }
+    }
+    messenger?.showSnackBar(SnackBar(content: Text(appL10n.botsCompactAllDone)));
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
@@ -402,9 +424,21 @@ class _MembersTab extends ConsumerWidget {
     final colors = DshColors.of(context);
     final theme = Theme.of(context);
     final lone = members.where((m) => !m.member.lead).isEmpty;
+    final usage = {for (final view in members) view.member.id: ref.watch(sessionUsageProvider(view.member.id))};
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (!lone)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: () => _compactIdleMembers(context, ref),
+                child: Text(l10n.botsCompactAll),
+              ),
+            ),
+          ),
         ListPageCard(
           children: [
             for (final (i, view) in members.indexed)
@@ -422,7 +456,14 @@ class _MembersTab extends ConsumerWidget {
                       title: m.name,
                       badge: current ? const _CurrentTag() : null,
                       subtitle: Text(
-                        failed ? m.error! : [if (duty != m.name) ?duty, ?model].join(' · '),
+                        failed
+                            ? m.error!
+                            : [
+                                if (duty != m.name) ?duty,
+                                ?model,
+                                if ((usage[m.id]?.contextFraction ?? 0) > 0)
+                                  '${(usage[m.id]!.contextFraction! * 100).round()}%',
+                              ].join(' · '),
                         style: failed ? TextStyle(color: colors.danger) : null,
                       ),
                       tone: agentTone(view.state),

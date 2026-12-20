@@ -74,6 +74,7 @@ import '../../state/voice_settings.dart';
 import '../../state/workspaces_state.dart' show selectedWorkspaceProvider, workspaceTitle;
 import '../../usage/usage_stats.dart';
 import '../common/app_sheet.dart';
+import '../trace_map/trace_map_page.dart';
 import '../common/brief_notice.dart';
 import '../common/expandable_toolbar.dart';
 import '../common/fluid_bits.dart';
@@ -2395,6 +2396,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                 ref.read(currentSessionProvider.notifier).select(null);
                               },
                         onCall: isChild ? null : _callFromHeader,
+                        onTraceMap: sessionId == null || isChild
+                            ? null
+                            : () => Navigator.of(context).push(TraceMapPage.route(sessionId)),
                         // The title pill opens the whole session's details (on a
                         // wide window it folds and unfolds the panel beside us).
                         onTitleTap: sessionId == null

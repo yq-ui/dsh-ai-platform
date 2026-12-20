@@ -1,6 +1,7 @@
 // The composer's context ring (22dp; accent below 60%, warning to 85%, danger
 // above) and the usage sheet.
 
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:dsh_client/dsh_client.dart';
@@ -8,12 +9,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/context_saver_state.dart';
 import '../../state/usage_state.dart';
 import '../../state/subscriptions_state.dart';
 import '../../state/providers_state.dart';
 import '../common/app_sheet.dart';
 import '../common/fluid_bits.dart';
 import '../common/pressable.dart';
+import '../common/segmented_pill.dart';
 import '../common/sheet_title_bar.dart';
 import '../theme/theme.dart';
 import 'balance_widgets.dart';
@@ -184,8 +187,56 @@ Future<void> showUsageSheet(BuildContext context, {required String sessionId, Mo
 ///   ╰──────────────────────────────────────╯
 ///     本对话 …          DeepSeek 余额 …
 /// ```
-class UsageSheet extends ConsumerWidget {
-  const UsageSheet({super.key, required this.sessionId, this.model, this.speed});
+/// 自动压缩: compacts an idle chat or team session once its context reaches
+/// the chosen share of the window.
+class _ContextSaverSection extends ConsumerWidget {
+  const _ContextSaverSection({required this.margin});
+
+  final EdgeInsets margin;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final saver = ref.watch(contextSaverProvider);
+    final theme = Theme.of(context);
+    final dsh = DshColors.of(context);
+    return Padding(
+      padding: margin,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Expanded(child: Text(l10n.activityUsageAutoCompact, style: theme.textTheme.titleSmall)),
+              Switch.adaptive(
+                value: saver.autoCompact,
+                onChanged: (value) => unawaited(ref.read(contextSaverProvider.notifier).setAutoCompact(value)),
+              ),
+            ],
+          ),
+          Text(
+            l10n.activityUsageAutoCompactHint,
+            style: theme.textTheme.bodySmall?.copyWith(color: dsh.textTertiary),
+          ),
+          if (saver.autoCompact) ...[
+            const SizedBox(height: 10),
+            Text(l10n.activityUsageAutoCompactThreshold, style: theme.textTheme.bodySmall?.copyWith(color: dsh.textTertiary)),
+            const SizedBox(height: 8),
+            SegmentedPill<int>(
+              height: 40,
+              segments: [for (final percent in contextSaverThresholds) PillSegment(percent, '$percent%')],
+              selected: saver.thresholdPercent,
+              onChanged: (percent) => unawaited(ref.read(contextSaverProvider.notifier).setThresholdPercent(percent)),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class UsageSheet extends ConsumerWidget {  const UsageSheet({super.key, required this.sessionId, this.model, this.speed});
 
   final String sessionId;
   final ModelSelection? model;
@@ -211,6 +262,8 @@ class UsageSheet extends ConsumerWidget {
           children: [
             SheetTitleBar(l10n.activityUsage),
             SessionUsageSections(usage: usage, pricing: pricing, speed: speed, sheet: true, margin: _margin),
+            const SizedBox(height: 16),
+            _ContextSaverSection(margin: _margin),
             const SizedBox(height: 16),
             if (subscription == null)
               BalanceCard(title: l10n.activityUsageBalance, margin: _margin)

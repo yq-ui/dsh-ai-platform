@@ -68,3 +68,58 @@ test('停止后任务保持 pending', async () => {
   const s = await engine.dispatch();
   assert.equal(s.tasks[0].state, 'pending');
 });
+test('history 超过 maxHistory 时丢弃最旧记录且可序列化', async () => {
+  const engine = createTeamEngine({
+    runner: async () => { throw new Error('boom'); },
+    maxParallel: 1,
+    contextBudget: { maxHistory: 2 },
+  });
+  engine.addMember({ id: 'm1', name: 'A' });
+  for (const id of ['t1', 't2', 't3', 't4']) engine.addTask({ id, memberId: 'm1' });
+  const s = await engine.dispatch();
+  assert.ok(Array.isArray(s.history));
+  assert.deepEqual(s.history.map((h) => h.id), ['t3', 't4']);
+  assert.equal(JSON.parse(JSON.stringify(s.history)).length, 2);
+});
+
+test('任务输出按 maxOutputChars 截断', async () => {
+  const engine = createTeamEngine({
+    runner: async () => ({ output: 'HEAD' + 'x'.repeat(500) + 'TAIL' }),
+    contextBudget: { maxOutputChars: 80 },
+  });
+  engine.addMember({ id: 'm1', name: 'A' });
+  engine.addTask({ id: 't1', memberId: 'm1' });
+  const s = await engine.dispatch();
+  const out = s.tasks[0].output;
+  assert.ok(out.length <= 80, `len=${out.length}`);
+  assert.ok(out.startsWith('HEAD'));
+  assert.ok(out.endsWith('TAIL'));
+  assert.match(out, /已截断/);
+});
+
+test('runner 收到精简任务视图，依赖输出只带限长摘要', async () => {
+  const seen = [];
+  const engine = createTeamEngine({
+    runner: async ({ task, tasks }) => {
+      seen.push({ task, tasks });
+      if (task.id === 't1') return { output: 'A'.repeat(100) + 'B'.repeat(100) };
+      return { output: 'ok' };
+    },
+    maxParallel: 1,
+    contextBudget: { dependencyOutputChars: 60, maxOutputChars: 1000 },
+  });
+  engine.addMember({ id: 'm1', name: 'A' });
+  engine.addTask({ id: 't1', memberId: 'm1' });
+  engine.addTask({ id: 't2', memberId: 'm1', dependsOn: ['t1'] });
+  const s = await engine.dispatch();
+  const second = seen.find((call) => call.task.id === 't2');
+  assert.equal(second.task.output, undefined);
+  assert.equal(second.task.dependencies.length, 1);
+  assert.equal(second.task.dependencies[0].id, 't1');
+  assert.ok(second.task.dependencies[0].output.length <= 60);
+  assert.match(second.task.dependencies[0].output, /已截断/);
+  assert.equal(second.tasks.get('t1').output, undefined);
+  assert.equal(second.tasks.get('t1').state, 'done');
+  assert.equal(s.tasks.find((t) => t.id === 't1').output.length, 200);
+});
+

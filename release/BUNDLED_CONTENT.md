@@ -12,6 +12,7 @@
 | 技能 | 389 个本机技能中 388 个（`site-login-playbook` 的 SKILL.md 是悬空软链，跳过） | `bundled/skills` → 启动时复制到 `$DSH_HOME/skills` |
 | Cordis 插件 bundle | 27 个（`package.json` 里有 `dsh.bundle` 的全部已装包） | `bundled/node_modules`，注册进 `profiles/web/package.json` 的 `bundles` |
 | 非 bundle 插件 | `local-model-policy`、`local-image-motion`、`dshcard` | 同上 node_modules + 写进 profile 的 `cordis.patch.yml` |
+| 仓库新增内置 bundle | `local-thinking-mode`、`local-auto-compact`（`ci/overrides/node_modules`，打包时覆盖进 extras 并写入 manifest） | 同上 node_modules + 注册进 profile 的 `bundles`，由插件自带 `cordis.patch.yml` 激活 |
 | 插件运行时数据 | REA、craft-anything、dshcard、browser、openmotion | `bundled/rea` 等，启动时软链到 `~/.rea/dsh`、`~/.dsh/plugins-data/craft-anything` 等 |
 | 逆向工具链 | Ghidra 12.1.4 + JDK21、jadx 1.5.7、frida 17.27.4、radare2 5.5.0、apktool 2.7.0、aapt/aapt2/apksigner/zipalign | `bundled/tools/re-tools`、`bundled/tools/android-sdk` 等 |
 | 多媒体工具 | ffmpeg/ffprobe、Chromium（含所需共享库） | `bundled/tools/bin`、`bundled/tools/lib` |
@@ -21,7 +22,7 @@
 1. 构建时 CI 把 extras 解到 rootfs 的 `opt/dsh-go/bundled`，并按新 rootfs 更新 manifest 的
    `rootfsSha256/rootfsBytes/tarSha256/tarBytes/uncompressedBytes`。
 2. `runtime/build-runtime.sh` 把 `runtime/boot/bundled-content.mjs` 与 `local-web.mjs` 一起放进
-   `/opt/dsh-go/`；`RUNTIME_REVISION` 已从 r16 升到 r17，所以旧安装升级 APK 时会走引擎层更新，
+   `/opt/dsh-go/`；`RUNTIME_REVISION` 已从 r16 升到 r18，所以旧安装升级 APK 时会走引擎层更新，
    把新的 `/opt/dsh-go`（含 bundled 与新的启动脚本）替换进去，用户自己的 home 不动。
 3. 每次引擎启动，`local-web.mjs` 在 profile 就绪后调用 `installBundledContent`：
    - 把 `bundled/skills/*` 复制到 `$DSH_HOME/skills`（带 `.dsh-bundled` 标记；用户改过的同名技能不动）；
@@ -32,6 +33,11 @@
    - 把 REA/craft/dshcard/browser/openmotion 软链到插件默认读取的家目录路径，创建
      `~/workspace/image-motion`；
    - 把 9 个 dsh-go 原生插件软链到 `$DSH_HOME/dsh-go/plugins`。
+   - `local-thinking-mode`：在每次 `agent/pre-step` 读取 `$DSH_HOME/context-policy.json`，按所选档位
+     （low/medium/high/xhigh/max）修改所有 agent（聊天、子代理、团队）当前模型的 reasoningEffort，
+     模型不支持时按能力就近降档；`local-auto-compact`：默认开启上下文自动压缩，并按同一状态文件的
+     「省流」开关把触发阈值提前（ratio 0.65 / retainRatio 0.12）并裁剪超长工具输出。App 设置页
+     「思考与省流」通过桥接 `/dsh-go/v1/context-policy` 读写这个文件。
 4. `rtbuild.py` 把工具路径与 `GHIDRA_INSTALL_DIR`/`JAVA_HOME` 写进启动环境与
    `/etc/profile.d/dsh-app.sh`；`tools/env.sh` 也导出同一组变量，供 `bash -lc` 使用。
 5. 工具包装脚本里的 `/opt/dsh-re-tools`、`/usr/share/apktool` 等宿主旧路径已改成

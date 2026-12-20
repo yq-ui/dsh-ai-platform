@@ -3308,6 +3308,24 @@ abstract class L10n {
   /// **'加伙伴小屋桌面卡片，一键进小屋'**
   String get activityTipOhosWidget;
 
+  /// No description provided for @activityUsageAutoCompact.
+  ///
+  /// In zh, this message translates to:
+  /// **'自动压缩'**
+  String get activityUsageAutoCompact;
+
+  /// No description provided for @activityUsageAutoCompactHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'空闲且上下文占用达到阈值时自动压缩，降低后续请求的 token 消耗（聊天与团队会话通用）。'**
+  String get activityUsageAutoCompactHint;
+
+  /// No description provided for @activityUsageAutoCompactThreshold.
+  ///
+  /// In zh, this message translates to:
+  /// **'触发阈值'**
+  String get activityUsageAutoCompactThreshold;
+
   /// No description provided for @androidShellTitle.
   ///
   /// In zh, this message translates to:
@@ -9901,6 +9919,204 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'网页「{title}」运行出错：\n{errors}\n请修复后重新给出完整的 HTML。'**
   String chatHtmlFixMessage(String title, String errors);
+
+  /// No description provided for @thinkingModeTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'思考模式'**
+  String get thinkingModeTitle;
+
+  /// No description provided for @thinkingModeSubtitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'总控所有对话与团队的思考强度'**
+  String get thinkingModeSubtitle;
+
+  /// No description provided for @thinkingModeSwitch.
+  ///
+  /// In zh, this message translates to:
+  /// **'总控开关'**
+  String get thinkingModeSwitch;
+
+  /// No description provided for @thinkingModeOff.
+  ///
+  /// In zh, this message translates to:
+  /// **'跟随模型默认'**
+  String get thinkingModeOff;
+
+  /// No description provided for @thinkingModeLevelLow.
+  ///
+  /// In zh, this message translates to:
+  /// **'低'**
+  String get thinkingModeLevelLow;
+
+  /// No description provided for @thinkingModeLevelMedium.
+  ///
+  /// In zh, this message translates to:
+  /// **'中'**
+  String get thinkingModeLevelMedium;
+
+  /// No description provided for @thinkingModeLevelHigh.
+  ///
+  /// In zh, this message translates to:
+  /// **'高'**
+  String get thinkingModeLevelHigh;
+
+  /// No description provided for @thinkingModeLevelXhigh.
+  ///
+  /// In zh, this message translates to:
+  /// **'极高'**
+  String get thinkingModeLevelXhigh;
+
+  /// No description provided for @thinkingModeLevelMax.
+  ///
+  /// In zh, this message translates to:
+  /// **'最高'**
+  String get thinkingModeLevelMax;
+
+  /// No description provided for @thinkingModeActiveHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前由思考模式总控：{level}'**
+  String thinkingModeActiveHint(String level);
+
+  /// No description provided for @thinkingModeLockedHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'总控开启时由设置统一调整思考强度'**
+  String get thinkingModeLockedHint;
+
+  /// No description provided for @contextSaverTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'自动压缩与上下文节省'**
+  String get contextSaverTitle;
+
+  /// No description provided for @contextSaverSubtitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'自动压缩长会话，减少上下文长度与 token 消耗'**
+  String get contextSaverSubtitle;
+
+  /// No description provided for @contextSaverAutoCompact.
+  ///
+  /// In zh, this message translates to:
+  /// **'自动压缩'**
+  String get contextSaverAutoCompact;
+
+  /// No description provided for @contextSaverRounds.
+  ///
+  /// In zh, this message translates to:
+  /// **'自动压缩间隔（模型回复轮数）'**
+  String get contextSaverRounds;
+
+  /// No description provided for @contextSaverRoundsValue.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 轮'**
+  String contextSaverRoundsValue(int count);
+
+  /// No description provided for @contextSaverThreshold.
+  ///
+  /// In zh, this message translates to:
+  /// **'上下文占用阈值'**
+  String get contextSaverThreshold;
+
+  /// No description provided for @contextSaverThresholdValue.
+  ///
+  /// In zh, this message translates to:
+  /// **'{percent}%'**
+  String contextSaverThresholdValue(int percent);
+
+  /// No description provided for @contextSaverTeamNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'同时作用于团队会话：成员继承总控思考强度，长会话自动压缩'**
+  String get contextSaverTeamNote;
+
+  /// No description provided for @settingsThinkingContext.
+  ///
+  /// In zh, this message translates to:
+  /// **'思考与上下文'**
+  String get settingsThinkingContext;
+
+  /// No description provided for @chatCompactTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'压缩上下文'**
+  String get chatCompactTitle;
+
+  /// No description provided for @chatCompactNow.
+  ///
+  /// In zh, this message translates to:
+  /// **'立即压缩'**
+  String get chatCompactNow;
+
+  /// No description provided for @chatCompactHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'自动压缩默认开启，达到阈值会自动压缩；也可以随时手动压缩'**
+  String get chatCompactHint;
+
+  /// No description provided for @chatLoadEarlier.
+  ///
+  /// In zh, this message translates to:
+  /// **'加载更早'**
+  String get chatLoadEarlier;
+
+  /// No description provided for @chatThinkingModeTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'思考模式'**
+  String get chatThinkingModeTitle;
+
+  /// No description provided for @chatThinkingModeHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'开启后，聊天与团队成员统一按此档位思考，并按各自模型自动映射可用档位。'**
+  String get chatThinkingModeHint;
+
+  /// No description provided for @chatThinkingLevelLow.
+  ///
+  /// In zh, this message translates to:
+  /// **'低'**
+  String get chatThinkingLevelLow;
+
+  /// No description provided for @chatThinkingLevelMedium.
+  ///
+  /// In zh, this message translates to:
+  /// **'中'**
+  String get chatThinkingLevelMedium;
+
+  /// No description provided for @chatThinkingLevelHigh.
+  ///
+  /// In zh, this message translates to:
+  /// **'高'**
+  String get chatThinkingLevelHigh;
+
+  /// No description provided for @chatThinkingLevelXhigh.
+  ///
+  /// In zh, this message translates to:
+  /// **'极高'**
+  String get chatThinkingLevelXhigh;
+
+  /// No description provided for @chatThinkingLevelMax.
+  ///
+  /// In zh, this message translates to:
+  /// **'最高'**
+  String get chatThinkingLevelMax;
+
+  /// No description provided for @botsCompactAll.
+  ///
+  /// In zh, this message translates to:
+  /// **'压缩空闲成员上下文'**
+  String get botsCompactAll;
+
+  /// No description provided for @botsCompactAllDone.
+  ///
+  /// In zh, this message translates to:
+  /// **'已发送压缩请求'**
+  String get botsCompactAllDone;
 
   /// No description provided for @commonCancel.
   ///

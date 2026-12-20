@@ -13,6 +13,7 @@
   "files": [
     "lib/index.js",
     "lib/plugin-config.js",
+    "lib/context-policy.js",
     "lib/web-promise.js",
     "lib/web-array.js",
     "lib/session-deletion.js",

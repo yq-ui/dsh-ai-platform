@@ -15,6 +15,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/l10n.dart';
 import '../../state/models_state.dart';
 import '../../state/settings_state.dart';
+import '../../state/thinking_mode_state.dart';
 import '../common/app_sheet.dart';
 import '../common/edge_fade.dart';
 import '../common/empty_view.dart';
@@ -66,6 +67,15 @@ String effortLabel(String id, [String? fallback]) => switch (id) {
   'xhigh' => appL10n.viewModelThinkingXhigh,
   'max' => appL10n.viewModelThinkingMax,
   _ => fallback ?? id,
+};
+
+/// 思考模式总控档位的中文名。
+String thinkingLevelLabel(L10n l10n, ThinkingLevel level) => switch (level) {
+  ThinkingLevel.low => l10n.thinkingModeLevelLow,
+  ThinkingLevel.medium => l10n.thinkingModeLevelMedium,
+  ThinkingLevel.high => l10n.thinkingModeLevelHigh,
+  ThinkingLevel.xhigh => l10n.thinkingModeLevelXhigh,
+  ThinkingLevel.max => l10n.thinkingModeLevelMax,
 };
 
 /// The model in a phone's open composer: a plain pill beside the +, the same weight as
@@ -511,11 +521,13 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
     if (available == null || !identical(available, model)) return;
     final keep = _selection?.reasoningEffort;
     final supported = model.efforts.any((e) => e.id == keep);
-    final next = ModelSelection(
+    final base = ModelSelection(
       provider: model.provider,
       model: model.id,
       reasoningEffort: supported ? keep : startingEffort(model),
     );
+    // 思考模式总控开启时，档位由总控映射到该模型支持的 effort。
+    final next = applyThinkingMode(base, model, ref.read(thinkingModeProvider));
     setState(() {
       _selection = next;
       _channel = model.provider;
@@ -524,6 +536,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
   }
 
   void _pickEffort(String effort) {
+    if (ref.read(thinkingModeProvider).enabled) return;
     final view = ref.read(modelListViewProvider);
     if (!_active || view.readOnly) return;
     final current = _selection;
@@ -547,6 +560,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
     final catalogAsync = ref.watch(modelCatalogProvider);
     final view = ref.watch(modelListViewProvider);
     final catalog = view.value;
+    final thinkingMode = ref.watch(thinkingModeProvider);
     final active = identical(_scope, ref.watch(modelSelectionScopeProvider));
 
     final Widget body;
@@ -583,7 +597,12 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
         );
       } else {
         picking = true;
-        body = _picker(groups, findModel(catalog, _selection), readOnly: view.readOnly || !active);
+        body = _picker(
+          groups,
+          findModel(catalog, _selection),
+          readOnly: view.readOnly || !active,
+          thinkingMode: thinkingMode,
+        );
       }
     }
 
@@ -636,10 +655,16 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
     return UiTrace(scope: 'models', child: sheet);
   }
 
-  Widget _picker(List<ProviderGroup> groups, ModelInfo? selected, {required bool readOnly}) {
+  Widget _picker(
+    List<ProviderGroup> groups,
+    ModelInfo? selected, {
+    required bool readOnly,
+    required ThinkingMode thinkingMode,
+  }) {
     final shownId = _channel ?? selected?.provider;
     final shown = groups.firstWhere((g) => g.id == shownId, orElse: () => groups.first);
     final efforts = selected?.efforts ?? const <ReasoningEffort>[];
+    final thinking = ref.watch(thinkingModeProvider);
     final quick = AppMotion.of(context, AppMotion.quick);
     const inset = SheetTitleBar.inset;
 
@@ -654,6 +679,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
           )
         else
           SheetSectionLabel(shown.name),
+        const _ThinkingModeSection(),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: inset),
           child: SmoothSize(
@@ -700,7 +726,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
                           height: 40,
                           segments: [for (final e in efforts) PillSegment(e.id, effortLabel(e.id, e.name))],
                           selected: _selection?.reasoningEffort ?? selected?.defaultEffort ?? efforts.first.id,
-                          onChanged: readOnly
+                          onChanged: readOnly || thinking.enabled
                               ? null
                               : (effort) {
                                   if (identical(
@@ -717,6 +743,66 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Master 思考模式: one switch and five levels for chats and team members.
+class _ThinkingModeSection extends ConsumerWidget {
+  const _ThinkingModeSection();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final mode = ref.watch(thinkingModeProvider);
+    final theme = Theme.of(context);
+    final dsh = DshColors.of(context);
+    const inset = SheetTitleBar.inset;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: inset),
+            child: Row(
+              children: [
+                Expanded(child: Text(l10n.chatThinkingModeTitle, style: theme.textTheme.titleSmall)),
+                Switch.adaptive(
+                  value: mode.enabled,
+                  onChanged: (value) => unawaited(ref.read(thinkingModeProvider.notifier).setEnabled(value)),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: inset),
+            child: Text(
+              l10n.chatThinkingModeHint,
+              style: theme.textTheme.bodySmall?.copyWith(color: dsh.textTertiary),
+            ),
+          ),
+          if (mode.enabled) ...[
+            const SizedBox(height: 10),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: inset),
+              child: SegmentedPill<ThinkingLevel>(
+                height: 40,
+                segments: [
+                  PillSegment(ThinkingLevel.low, l10n.chatThinkingLevelLow),
+                  PillSegment(ThinkingLevel.medium, l10n.chatThinkingLevelMedium),
+                  PillSegment(ThinkingLevel.high, l10n.chatThinkingLevelHigh),
+                  PillSegment(ThinkingLevel.xhigh, l10n.chatThinkingLevelXhigh),
+                  PillSegment(ThinkingLevel.max, l10n.chatThinkingLevelMax),
+                ],
+                selected: mode.level,
+                onChanged: (level) => unawaited(ref.read(thinkingModeProvider.notifier).setLevel(level)),
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

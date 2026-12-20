@@ -1310,6 +1310,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
                             child: _HistoryHeader(
                               loading: s.loadingOlder || (s.loading && rows.isEmpty),
                               hasMore: s.hasMoreHistory,
+                              onLoadEarlier: () => ref.read(chatProvider(widget.sessionId).notifier).loadOlder(),
                             ),
                           ),
                           _historySliver ??= SliverList(
@@ -2166,12 +2167,14 @@ class _ForwardRowDelegate extends SliverChildBuilderDelegate {
   Widget? build(BuildContext context, int index) => index < 0 || index >= childCount! ? null : builder(context, index);
 }
 
-/// 列表顶端:加载更早历史时的小环;没有更多时什么也不画。
+/// 列表顶端:加载更早历史时的小环;还有更早历史时给一个可点的按钮,
+/// 不依赖滚到阈值也能翻页;没有更多时什么也不画。
 class _HistoryHeader extends StatelessWidget {
-  const _HistoryHeader({required this.loading, required this.hasMore});
+  const _HistoryHeader({required this.loading, required this.hasMore, required this.onLoadEarlier});
 
   final bool loading;
   final bool hasMore;
+  final VoidCallback onLoadEarlier;
 
   @override
   Widget build(BuildContext context) {
@@ -2195,6 +2198,12 @@ class _HistoryHeader extends StatelessWidget {
                                 dimension: 16,
                                 child: CircularProgressIndicator(strokeWidth: 1.8, color: primary),
                               )
+                      : hasMore
+                      ? TextButton(
+                          key: const ValueKey('loadEarlier'),
+                          onPressed: onLoadEarlier,
+                          child: Text(appL10n.chatLoadEarlier),
+                        )
                       : const SizedBox.shrink(key: ValueKey('idle')),
                 ),
               ),

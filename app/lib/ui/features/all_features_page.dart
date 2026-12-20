@@ -20,6 +20,7 @@ import '../common/tile_grid.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import '../trace_map/trace_map_page.dart';
 import '../web/dsh_web_launcher.dart';
 import '../web/web_target.dart';
 import '../plugins/seats/seat_probe.dart';
@@ -76,6 +77,26 @@ class AllFeaturesPage extends ConsumerWidget {
       subtitle: Text(l10n.catalogAllFeaturesSubtitle),
       children: [
         _ConversationCard(sessionId: sessionId, title: (title?.trim().isNotEmpty ?? false) ? title!.trim() : null),
+        if (sessionId != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+            child: ListPageCard(
+              margin: EdgeInsets.zero,
+              children: [
+                ListPageRow(
+                  key: const ValueKey('all-trace-map'),
+                  icon: AppIcons.trajectory,
+                  title: (Localizations.maybeLocaleOf(context)?.languageCode ?? 'zh') == 'zh'
+                      ? '思维图谱'
+                      : 'Mind map',
+                  subtitle: (Localizations.maybeLocaleOf(context)?.languageCode ?? 'zh') == 'zh'
+                      ? '实时查看这一步在想什么、做什么，不增加 Token'
+                      : 'Live thoughts and actions for this turn, with no extra tokens',
+                  onTap: () => Navigator.of(context).push(TraceMapPage.route(sessionId)),
+                ),
+              ],
+            ),
+          ),
         for (final section in all) ...[
           FeatureGroupLabel(section.title),
           TileGrid(

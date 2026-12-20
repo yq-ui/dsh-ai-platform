@@ -864,5 +864,8 @@
   "activityTipIosPhoneControl": "手机操控支持本机开发者连接",
   "activityTipOhosSystemActions": "开启系统操作，可帮开应用设日程",
   "activityTipOhosLinux": "设置可开 Linux 环境，跑命令行",
-  "activityTipOhosWidget": "加伙伴小屋桌面卡片，一键进小屋"
+  "activityTipOhosWidget": "加伙伴小屋桌面卡片，一键进小屋",
+  "activityUsageAutoCompact": "自动压缩",
+  "activityUsageAutoCompactHint": "空闲且上下文占用达到阈值时自动压缩，降低后续请求的 token 消耗（聊天与团队会话通用）。",
+  "activityUsageAutoCompactThreshold": "触发阈值"
 }

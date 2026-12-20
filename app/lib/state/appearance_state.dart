@@ -251,8 +251,13 @@ final themePreviewOverrideProvider =
 final activeThemePackProvider = Provider<ThemePack?>((ref) {
   final preview = ref.watch(themePreviewOverrideProvider);
   if (preview != null) return preview.pack;
-  final id = ref.watch(appearanceProvider.select((s) => s.themePackId));
-  if (id == null || id.isEmpty) return null;
+  final settings = ref.watch(appearanceProvider);
+  final id = settings.themePackId;
+  if (id == null || id.isEmpty) {
+    // The default ice-blue ink room: only when the person has not chosen a
+    // different accent or theme. Picking any other accent keeps that choice.
+    return settings.source == AccentSource.preset && settings.presetId == 'mist' ? ThemePack.glacierInk : null;
+  }
   final builtIn = ThemePack.builtInById(id);
   if (builtIn != null) return builtIn;
   return ref.watch(themePackByIdProvider(id)).value;

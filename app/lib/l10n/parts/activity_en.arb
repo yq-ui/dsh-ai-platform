@@ -448,5 +448,8 @@
   "activityTipIosPhoneControl": "Phone Control uses local dev link",
   "activityTipOhosSystemActions": "System Actions opens apps for you",
   "activityTipOhosLinux": "Enable Linux in Settings for CLI",
-  "activityTipOhosWidget": "Pin Companion card to home screen"
+  "activityTipOhosWidget": "Pin Companion card to home screen",
+  "activityUsageAutoCompact": "Auto-compact",
+  "activityUsageAutoCompactHint": "Compacts an idle session once its context reaches the threshold, cutting tokens for later requests (chat and team sessions).",
+  "activityUsageAutoCompactThreshold": "Threshold"
 }
