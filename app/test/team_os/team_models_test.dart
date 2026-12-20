@@ -22,6 +22,7 @@ void main() {
     expect(hit.members.map((m) => m.name), containsAll(<String>['Self-Consistency', 'GPT']));
     expect(hit.members, hasLength(2));
     expect(hit.unknown, contains('不存在'));
+    expect(resolveTeamMentions('帮我@GPT看看', members).members.single.name, 'GPT');
   });
 
   test('@所有人 and @all address only enabled members', () {
@@ -50,7 +51,7 @@ void main() {
     final original = TeamOsState(
       members: defaultTeamMembers(),
       messages: [
-        TeamMessage(
+        TeamChatMessage(
           id: 'm1',
           senderId: 'user',
           senderName: '我',
@@ -58,7 +59,7 @@ void main() {
           text: '@GPT 看看',
           createdAt: DateTime(2026, 1, 1, 10),
         ),
-        TeamMessage(
+        TeamChatMessage(
           id: 'm2',
           senderId: 'gpt',
           senderName: 'GPT',
