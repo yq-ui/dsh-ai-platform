@@ -6,7 +6,7 @@
 4. 客体里的 systemd 不作为 init 启动，服务不由 systemd 管理；apt、systemd 单元文件与完整用户空间可用。原生版会话使用 App 自带 Ubuntu rootfs，改动它可能影响 DSH 引擎。
 5. Box64 仍是工作台手动「安装 Box64」到客体；未接线自动运行 Windows 程序的入口。
 6. 团队/智能体：原生编排可用；CrewAI、CAMEL 适配器需在客体里另装对应运行时。
-7. 内置的 27 个 Cordis 插件与 9 个 dsh-go 原生插件按用户本机已装版本打包；部分插件为 DSH 0.2.x 编写，profile 的 compatibility.json 已按 0.3.0-rc.1 授予版本豁免，若某个插件在 0.3 API 下运行失败只能在真机排查。
+7. 内置的 21 个 Cordis 插件与 5 个 dsh-go 原生插件按用户当前运行环境已装版本打包，其余 extras 插件在打包时移除；部分插件为 DSH 0.2.x 编写，profile 的 compatibility.json 已按 0.3.0-rc.1 授予版本豁免，若某个插件在 0.3 API 下运行失败只能在真机排查。
 8. 内置技能 388 个（宿主 389 个，site-login-playbook 的 SKILL.md 是悬空软链被跳过）。
 9. 工作台、完整 Linux 安装、CHROOT 会话与桌面流在真机上尚未完成端到端验证（手机操控通道曾被中断提示锁定）。桌面已修复 Debian 13 ImageMagick 7 无 `/usr/bin/import` 的误判、PRoot `--kill-on-exit` 杀后台桌面进程的问题；就绪检测改由客体内 watcher 写标记，失败会显示 XFCE/Xvfb 日志。
 10. CI 里 `downloads` HTTP 断言、`Generated files` 与 phone 测试 fixture 中止是长期存在的失败项，与本项目 Linux 改动无关。

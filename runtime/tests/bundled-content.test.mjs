@@ -69,6 +69,7 @@ test('bundled content installs skills, registers bundles, and keeps cordis.patch
     assert.match(await readFile(join(f.home, 'skills/alpha/SKILL.md'), 'utf8'), /ok/);
     const patch = await readFile(join(f.profile, 'cordis.patch.yml'), 'utf8');
     assert.match(patch, /dsh-ai-platform bundled plugins/);
+    assert.match(patch, /@wasd258\/dsh-prompt-inject/);
     // 初始的 `[]` 根节点必须先被剥掉，否则 DSH 解析出两个根，启动直接失败
     assert.equal(patch.split('\n').some((l) => l.trim() === '[]'), false);
     // 再次执行：不重复加 bundle，也不重复加 patch 块
@@ -77,6 +78,39 @@ test('bundled content installs skills, registers bundles, and keeps cordis.patch
     assert.deepEqual(again.dsh.profile.bundles, ['@deepseek-ai/dsh-base', 'pkg-a']);
     const patch2 = await readFile(join(f.profile, 'cordis.patch.yml'), 'utf8');
     assert.equal(patch2.split('# >>> dsh-ai-platform bundled plugins').length, 2);
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
+test('existing managed block gains new non-bundle rows without touching user config', async () => {
+  const f = await fixture();
+  try {
+    const patchPath = join(f.profile, 'cordis.patch.yml');
+    await writeFile(patchPath, [
+      '# Your patch layer for this dsh profile',
+      '# >>> dsh-ai-platform bundled plugins (managed)',
+      '- insert:',
+      '    - id: image-motion',
+      '      name: local-image-motion',
+      '- insert:',
+      '    - id: dshcard',
+      `      name: ${join(f.home, 'dshcard', 'plugin', 'index.js')}`,
+      '- id: user-config',
+      '  config: keep-me',
+      '# <<< dsh-ai-platform bundled plugins (managed)',
+      '',
+    ].join('\n'));
+    await installBundledContent({ home: f.home, profileDir: f.profile, bundleRoot: f.bundle, logger: undefined, knownBad: new Map([['bad-pkg', 'fixture']]) });
+    const patch = await readFile(patchPath, 'utf8');
+    assert.match(patch, /@wasd258\/dsh-prompt-inject/);
+    assert.match(patch, /id: user-config/);
+    assert.match(patch, /config: keep-me/);
+    assert.equal(patch.split('# >>> dsh-ai-platform bundled plugins').length, 2);
+    // 再次执行保持幂等：不重复插入行，也不改用户配置。
+    await installBundledContent({ home: f.home, profileDir: f.profile, bundleRoot: f.bundle, logger: undefined, knownBad: new Map([['bad-pkg', 'fixture']]) });
+    assert.equal(await readFile(patchPath, 'utf8'), patch);
+    assert.equal(patch.split('id: prompt-inject').length, 2);
   } finally {
     await rm(f.base, { recursive: true, force: true });
   }

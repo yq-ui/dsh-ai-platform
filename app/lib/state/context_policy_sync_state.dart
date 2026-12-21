@@ -9,7 +9,8 @@ import 'thinking_mode_state.dart';
 
 /// Mirrors the app's 思考模式 master switch and 自动压缩 setting into the
 /// Host's shared `context-policy.json` (`/dsh-go/v1/context-policy`), which the
-/// local-thinking-mode and local-auto-compact host plugins read on each step.
+/// local-auto-compact host plugin reads on each step (the thinking master is
+/// applied by the app itself to chat and team sessions).
 /// A host without that bridge route answers 404; nothing else changes.
 final contextPolicySyncProvider = Provider<void>((ref) {
   var sending = false;
@@ -65,4 +66,3 @@ final contextPolicySyncProvider = Provider<void>((ref) {
   ref.listen(activeConnectionProvider, (_, _) => schedule());
   Future.microtask(schedule);
 });
-

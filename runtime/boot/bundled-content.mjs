@@ -29,16 +29,24 @@ const DISABLED_FILE = 'bundled-disabled.json';
 const SKILL_CACHE_SCHEMA = 2;
 
 // home 不写死 /root/.dsh：iOS/鸿蒙与测试的 DSH_HOME 可能不同。
+// 每一行都是非 bundle 插件的插入块；升级时按 key 检测缺哪行补哪行，
+// 不重写整个受管区，避免动到 DSH 之后插进同一段落的用户配置。
+function nonBundleRows(home) {
+  return [
+    { key: 'name: local-image-motion', lines: ['- insert:', '    - id: image-motion', '      name: local-image-motion'] },
+    {
+      key: `name: ${join(home, 'dshcard', 'plugin', 'index.js')}`,
+      lines: ['- insert:', '    - id: dshcard', `      name: ${join(home, 'dshcard', 'plugin', 'index.js')}`],
+    },
+    {
+      key: '@wasd258/dsh-prompt-inject',
+      lines: ['- insert:', '    - id: prompt-inject', "      name: '@wasd258/dsh-prompt-inject'"],
+    },
+  ];
+}
+
 function nonBundlePatch(home) {
-  return `${BLOCK_BEGIN}
-- insert:
-    - id: image-motion
-      name: local-image-motion
-- insert:
-    - id: dshcard
-      name: ${join(home, 'dshcard', 'plugin', 'index.js')}
-${BLOCK_END}
-`;
+  return `${BLOCK_BEGIN}\n${nonBundleRows(home).map((row) => row.lines.join('\n')).join('\n')}\n${BLOCK_END}\n`;
 }
 
 async function present(path) {
@@ -269,6 +277,10 @@ const REMOVED_PLUGINS = new Set([
   '@cocofhu/anime-find',
   'ds-bot',
   'dsh-ops',
+  'local-thinking-mode',
+  'local-relay-protocol',
+  'local-long-memory',
+  'local-model-policy',
 ]);
 
 // 只清理由 bundleRoot 指向的软链；用户真实目录/文件不删除。
@@ -407,18 +419,31 @@ async function materialize(home, bundleRoot, manifest) {
 
 async function ensureNonBundleRows(profileDir, home) {
   const file = join(profileDir, 'cordis.patch.yml');
-  let text = existsSync(file) ? await readFile(file, 'utf8') : '';
-  if (text.includes(BLOCK_BEGIN)) return false;
-  const patch = nonBundlePatch(home);
-  // DSH 生成的初始 patch 文件是注释 + 空数组 `[]`；直接追加 `- insert:` 会让 YAML
-  // 变成两个根节点导致启动解析失败。去掉空数组行再追加受管块。
-  const lines = text.split(/\r?\n/);
-  const kept = lines.filter((line) => {
-    const t = line.trim();
-    return !(t === '[]' || t === '---' || t === '...');
-  });
-  const base = kept.join('\n').replace(/\s*$/, '');
-  const merged = base ? `${base}\n${patch}` : patch;
+  const text = existsSync(file) ? await readFile(file, 'utf8') : '';
+  const missing = nonBundleRows(home).filter((row) => !text.includes(row.key));
+  if (missing.length === 0) return false;
+  const chunk = missing.map((row) => row.lines.join('\n')).join('\n');
+  let merged;
+  if (text.includes(BLOCK_BEGIN)) {
+    // 旧版受管块里补上新增的插入行。只插在 BEGIN 行后，已有行和用户配置原样保留。
+    const at = text.indexOf(BLOCK_BEGIN);
+    const lineEnd = text.indexOf('\n', at);
+    merged = lineEnd < 0 ? `${text}\n${chunk}\n` : `${text.slice(0, lineEnd + 1)}${chunk}\n${text.slice(lineEnd + 1)}`;
+  } else {
+    // DSH 生成的初始 patch 文件是注释 + 空数组 `[]`；直接追加 `- insert:` 会让 YAML
+    // 变成两个根节点导致启动解析失败。去掉空数组行再追加受管块。
+    const lines = text.split(/\r?\n/);
+    const kept = lines.filter((line) => {
+      const t = line.trim();
+      return !(t === '[]' || t === '---' || t === '...');
+    });
+    const base = kept.join('\n').replace(/\s*$/, '');
+    merged = base
+      ? `${base}\n${BLOCK_BEGIN}\n${chunk}\n${BLOCK_END}\n`
+      : `${BLOCK_BEGIN}\n${chunk}\n${BLOCK_END}\n`;
+  }
+  if (!merged.endsWith('\n')) merged += '\n';
+  if (merged === text) return false;
   await writeFile(file, merged, { mode: 0o600 });
   return true;
 }

@@ -5,15 +5,18 @@
 // 辅通道：systemPrompt section（每个会话提交一次）、伙伴人设文件、bridge 补丁；老通道保留兼容。
 // 之后每轮 tick 校验，被人改掉就自动改回来。清卡时各路一起还原到「第一张卡应用之前」的原样。
 //
-// 投放：把 TXT / MD / JSON / XML / ZIP 丢进 /sdcard/Download/角色卡/ ，2 秒内自动导入并生效
+// 投放：TXT / MD / JSON / XML / YAML / JSONL / PNG(酒馆卡) / ZIP 丢进 /sdcard/Download/角色卡/，
+//       2 秒内自动导入并生效；格式按内容嗅探，扩展名写错或没后缀也能读
 // 清除：放一个空的 _clear 文件
-// 命令：/card list | use <名字> | import <路径> | off | verify | status | wire [on|off]
+// 纯净模式：/card pure on —— system 只保留本插件注入的角色卡，其余提示词全部清空
+// 命令：/card list | use <名字> | import <路径> | off | verify | status | wire [on|off] | pure [on|off]
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import * as crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import * as http from 'node:http';
+import { createRequire } from 'node:module';
 
 export const name = 'dshcard';
 
@@ -62,22 +65,44 @@ const exists = (f) => { try { return fs.existsSync(f); } catch { return false; }
 const write = (f, s) => { fs.mkdirSync(path.dirname(f), { recursive: true }); const t = f + '.tmp-' + process.pid; fs.writeFileSync(t, s, 'utf8'); fs.renameSync(t, f); };
 const sha = (s) => crypto.createHash('sha256').update(String(s), 'utf8').digest('hex');
 const slug = (s) => String(s).replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^_+|_+$/g, '').slice(-60) || 'x';
-const safeName = (s) => String(s).replace(/[\\/:*?"<>|]/g, '_');
+// 卡名 → 文件名：非法字符替换，并挡掉 . / .. / 纯空白这类会撞目录或写不出的名字。
+const safeName = (s) => {
+  const base = String(s == null ? '' : s).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim();
+  if (!base || base === '.' || base === '..') return '_' + Buffer.from(String(s == null ? '' : s), 'utf8').toString('hex').slice(0, 48);
+  return base.slice(0, 120);
+};
 
-function loadState() { try { return JSON.parse(read(STATE) || '{}'); } catch { return {}; } }
-let cardTextCache = { at: 0, text: '' };
-function saveState(s) { cardTextCache = { at: 0, text: '' }; write(STATE, JSON.stringify(s, null, 2)); }
-
-function activeCardText() {
-  const now = Date.now();
-  if (cardTextCache.at && now - cardTextCache.at < 500) return cardTextCache.text;
-  const state = loadState();
-  const name = state.active;
-  const text = name ? read(cardFile(name)) : null;
-  const value = text ? String(text).trim() : '';
-  cardTextCache = { at: now, text: value };
-  return value;
+// 状态与卡文按 mtime 缓存：常驻进程每次请求只多一次 stat，不再重复读盘 + 解析 JSON。
+let stateTextCache = { mtime: -1, size: -1, text: '{}' };
+function readStateText() {
+  try {
+    const st = fs.statSync(STATE);
+    if (stateTextCache.mtime === st.mtimeMs && stateTextCache.size === st.size) return stateTextCache.text;
+    const text = read(STATE) || '{}';
+    stateTextCache = { mtime: st.mtimeMs, size: st.size, text };
+    return text;
+  } catch { return '{}'; }
 }
+function loadState() { try { return JSON.parse(readStateText()); } catch { return {}; } }
+
+let activeCache = { key: '', name: '', text: '' };
+function resetCardCache() { activeCache = { key: '', name: '', text: '' }; }
+function saveState(s) { resetCardCache(); write(STATE, JSON.stringify(s, null, 2)); }
+
+// 返回 { key, name, text }，key 由卡文件 mtime/size 构成，线级注入与面板共用同一份缓存。
+function activeCard() {
+  const state = loadState();
+  const name = state.active ? String(state.active) : '';
+  if (!name) return { key: '', name: '', text: '' };
+  const file = cardFile(name);
+  let key = name;
+  try { const st = fs.statSync(file); key += '|' + st.mtimeMs + '|' + st.size; } catch { key += '|0'; }
+  if (activeCache.key === key && activeCache.name === name) return activeCache;
+  const text = read(file);
+  activeCache = { key, name, text: text ? String(text).trim() : '' };
+  return activeCache;
+}
+function activeCardText() { return activeCard().text; }
 
 function stripFamily(input, begin, end) {
   let s = String(input || '');
@@ -420,7 +445,7 @@ export function applyCard(card) {
   let agents = 0;
   try { agents = clearAgentsCard(); } catch (e) { log('agents clear fail', e.message); }
   const channels = { agents, persona: 0, preset: 0, js: 0 };
-  cardTextCache = { at: 0, text: '' };
+  resetCardCache();
   try { writePersona(card.text); channels.persona = 1; } catch (e) { log('persona fail', e.message); }
   channels.preset = patchPreset(card.text);
   channels.js = patchJs();
@@ -669,21 +694,124 @@ export function importBuffer(fname, buffer) {
     fs.writeFileSync(tmp, buffer);
     try { return importZip(tmp); } finally { try { fs.rmSync(tmp, { force: true }); } catch {} }
   }
-  const text = buffer.toString('utf8').replace(/^\uFEFF/, '');
-  if (ext === '.json') return parseJsonCard(text);
-  if (ext === '.xml') return parseXmlCard(text, base);
-  if (['.txt', '.md', '.markdown'].includes(ext)) { if (!text.trim()) throw new Error('内容为空'); return [{ name: base, text: text.trim() }]; }
-  throw new Error('不支持的类型：' + ext);
+  // 交给统一的格式识别，扩展名只作为嗅探提示，不再是白名单门槛。
+  return importRaw(label, buffer) || [];
 }
-function importFile(file) {
-  const base = path.basename(file);
-  const ext = path.extname(base).toLowerCase();
-  const raw = fs.readFileSync(file);
-  const text = raw.toString('utf8').replace(/^\uFEFF/, '');
-  if (ext === '.json') return parseJsonCard(text);
-  if (ext === '.xml') return parseXmlCard(text, path.basename(base, ext));
-  if (ext === '.txt' || ext === '.md' || ext === '.markdown') { if (!text.trim()) throw new Error('内容为空'); return [{ name: path.basename(base, ext), text: text.trim() }]; }
+// ---- 万能格式识别：按内容嗅探，不认扩展名 ----
+// 用户拿到的卡来源五花八门（酒馆导出的 png、yaml、jsonl、裸 html、没有后缀的文本），
+// 一律先看内容再决定用哪个解析器，避免「明明能读却说类型不支持」。
+function sniffKind(text, ext) {
+  const head = String(text || '').trimStart().slice(0, 400);
+  if (ext === '.jsonl' || ext === '.ndjson') return 'jsonl';
+  if (head.startsWith('{') || head.startsWith('[')) return 'json';
+  if (head.startsWith('<')) return 'xml';
+  if (/^---\s*$/m.test(head) || /^[A-Za-z_][\w-]*\s*:\s/m.test(head)) return 'yaml';
+  if (ext === '.yaml' || ext === '.yml') return 'yaml';
+  return 'text';
+}
+// PNG/WebP 里的酒馆卡：tEXt/iTXt 块 key 是 chara / ccv3 / character，值是 base64(JSON)。
+function readPngCard(buffer) {
+  const out = [];
+  try {
+    if (buffer.length < 16) return out;
+    const sig = buffer.subarray(0, 8).toString('hex');
+    const isPng = sig === '89504e470d0a1a0a';
+    if (!isPng) return out;
+    let off = 8;
+    while (off + 8 <= buffer.length) {
+      const len = buffer.readUInt32BE(off);
+      const type = buffer.subarray(off + 4, off + 8).toString('latin1');
+      const dataStart = off + 8;
+      const dataEnd = dataStart + len;
+      if (dataEnd > buffer.length) break;
+      if (type === 'tEXt' || type === 'iTXt') {
+        const chunk = buffer.subarray(dataStart, dataEnd);
+        const zero = chunk.indexOf(0);
+        if (zero > 0) {
+          const key = chunk.subarray(0, zero).toString('latin1').toLowerCase();
+          if (/^(chara|ccv3|character|card|charcard)$/.test(key)) {
+            let body = chunk.subarray(zero + 1);
+            // iTXt 还有压缩标志/语言/原语言三段，同样以 0 分隔。
+            if (type === 'iTXt') {
+              for (let i = 0; i < 2 && body.length; i++) { const z = body.indexOf(0); if (z < 0) break; body = body.subarray(z + 1); }
+            }
+            const raw = body.toString('utf8').trim();
+            let json = raw;
+            if (!raw.startsWith('{') && !raw.startsWith('[')) {
+              try { json = Buffer.from(raw, 'base64').toString('utf8'); } catch {}
+            }
+            if (json.trim().startsWith('{') || json.trim().startsWith('[')) out.push(json);
+          }
+        }
+      }
+      off = dataEnd + 4;
+      if (type === 'IEND') break;
+    }
+  } catch {}
+  return out;
+}
+const nodeRequire = createRequire(import.meta.url);
+function loadYamlLib() {
+  for (const id of ['yaml', 'js-yaml']) {
+    for (const base of [import.meta.url, '/opt/dsh/node_modules/', '/opt/dsh-go/bundled/node_modules/']) {
+      try { return nodeRequire(id.startsWith('.') ? id : nodeRequire.resolve(id, { paths: [base] })); } catch {}
+    }
+    try { return nodeRequire(id); } catch {}
+  }
   return null;
+}
+function parseYamlCard(text, fallbackName) {
+  let doc = null;
+  try {
+    const lib = loadYamlLib();
+    doc = lib ? (typeof lib.parse === 'function' ? lib.parse(text) : (lib.default && lib.default.parse ? lib.default.parse(text) : null)) : null;
+  } catch {}
+  if (!doc) {
+    const flat = {};
+    for (const line of String(text).split(/\r?\n/)) {
+      const m = line.match(/^([A-Za-z_][\w-]*|'[^']*'|"[^"]*")\s*:\s*(.*)$/);
+      if (!m) continue;
+      let v = m[2].trim();
+      if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
+      if (!v || v === '|' || v === '>') continue;
+      flat[m[1].replace(/^['"]|['"]$/g, '')] = v;
+    }
+    doc = Object.keys(flat).length ? flat : null;
+  }
+  if (!doc || typeof doc !== 'object') throw new Error('YAML 没有可用字段');
+  return parseJsonCard(JSON.stringify(doc));
+}
+function importFile(file) { return importRaw(path.basename(file), fs.readFileSync(file)); }
+function importRaw(base, raw) {
+  const ext = path.extname(base).toLowerCase();
+  const label = path.basename(base, ext).trim() || '未命名';
+  // 图片卡按魔数识别，扩展名写成 .png/.webp 或干脆没有后缀都一样处理。
+  const isPngMagic = raw.length > 8 && raw.subarray(0, 8).toString('hex') === '89504e470d0a1a0a';
+  if (isPngMagic || ['.png', '.webp', '.apng'].includes(ext)) {
+    const found = readPngCard(raw);
+    if (!found.length) throw new Error('图片里没有角色卡数据（需要酒馆导出的 chara/ccv3 元数据）');
+    const out = [];
+    for (const json of found) { try { out.push(...parseJsonCard(json)); } catch {} }
+    if (!out.length) throw new Error('图片里的卡数据解析失败');
+    return out;
+  }
+  const text = raw.toString('utf8').replace(/^\uFEFF/, '');
+  const kind = sniffKind(text, ext);
+  if (kind === 'jsonl') {
+    const out = [];
+    for (const line of text.split(/\r?\n/)) {
+      const t = line.trim();
+      if (!t) continue;
+      try { out.push(...parseJsonCard(t)); } catch {}
+    }
+    if (!out.length) throw new Error('JSONL 没有可用行');
+    return out;
+  }
+  if (kind === 'json') return parseJsonCard(text);
+  if (kind === 'xml') return parseXmlCard(text, label);
+  if (kind === 'yaml') return parseYamlCard(text, label);
+  if (!text.trim()) throw new Error('内容为空');
+  return [{ name: label, text: text.trim() }];
 }
 function importZip(file) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dshcard-'));
@@ -695,7 +823,7 @@ function importZip(file) {
       const p2 = path.join(dir, e.name);
       if (e.isDirectory()) { walk(p2); continue; }
       const ext = path.extname(e.name).toLowerCase();
-      if (!['.txt', '.md', '.markdown', '.json', '.xml'].includes(ext)) continue;
+      if (['.zip', '.js', '.ts', '.map', '.lock', '.log'].includes(ext)) continue;
       if (/说明|readme/i.test(e.name)) continue;
       try { out.push(...importFile(p2)); } catch (err) { log('zip entry skip', e.name, err.message); }
     }
@@ -712,6 +840,8 @@ function cardFile(name) { return path.join(CARDS, safeName(name) + '.txt'); }
 // ---- tick ----
 let timer = null;
 let uiServer = null;
+let tickBusy = false;
+const inboxSigs = new Map();
 let seen = new Set();
 let tickCount = 0;
 let legacyAgentsChecked = false;
@@ -841,6 +971,52 @@ function rolePromptText(agent) {
   return legacyCardInHistory(agent) ? '' : activeCardText();
 }
 
+// ---- 纯净模式（清空所有提示词）----
+// 目标：只保留本插件注入的那一段，其余（harness 身份、部署人设、外部约定段、工具说明、
+// 运行时上下文、别的插件 section、历史里遗留的 system 消息）全部清掉。两层同时做，缺一层就漏：
+//   1) 注册表层：把角色卡 section 标成 complete —— 官方语义是该段成为唯一系统提示，
+//      装配仍跑完瀑布以便解析工具/上下文/变量，然后把这一份恢复成唯一 section。
+//   2) 线级层：历史里更早提交过的 system 消息不会被 complete 段追溯替换，适配器仍会把它们
+//      拼进 system，所以发请求前统一剥离，只留本插件的面板。
+const PURE_SECTIONS = new Set();
+const pureSuppressors = new Map();
+function pureOn() { try { return loadState().pure === true; } catch { return false; } }
+function purePanel() {
+  const active = activeCard();
+  if (!active.text) return '';
+  return wirePanel(active.name, active.text);
+}
+export function setPure(on) {
+  const s = loadState();
+  s.pure = !!on;
+  s.revision = (s.revision || 0) + 1;
+  saveState(s);
+  // 已注册的 section 是按引用存的，改 definition.complete 对下一次装配即刻生效。
+  for (const def of PURE_SECTIONS) {
+    try { def.complete = on ? true : undefined; } catch {}
+  }
+  if (!on) for (const [id, dispose] of pureSuppressors) {
+    try { dispose(); } catch {}
+    pureSuppressors.delete(id);
+  }
+  log('pure mode ' + (on ? 'on' : 'off'));
+  return s.pure;
+}
+export function pureStatus() { return { pure: pureOn(), sections: PURE_SECTIONS.size, suppressed: pureSuppressors.size }; }
+function applyPureRuntimeContext(agent) {
+  try {
+    const id = agent && agent.id;
+    const sup = agent && agent.ctx && agent.ctx.systemPrompt;
+    if (!id || !sup || typeof sup.suppressRuntimeContext !== 'function') return;
+    if (pureOn()) {
+      if (!pureSuppressors.has(id)) pureSuppressors.set(id, sup.suppressRuntimeContext());
+    } else {
+      const dispose = pureSuppressors.get(id);
+      if (dispose) { try { dispose(); } catch {} pureSuppressors.delete(id); }
+    }
+  } catch (e) { log('pure runtime-context fail', e && e.message); }
+}
+
 export function installRoleCardPrompt(ctx) {
   try {
     ctx.inject(['systemPrompt', 'agents'], (owner) => {
@@ -853,10 +1029,15 @@ export function installRoleCardPrompt(ctx) {
             name: ROLE_SECTION_NAME,
             order: 8500,
             interpolate: false,
-            text: () => rolePromptText(agent),
+            text: () => (pureOn() ? purePanel() : rolePromptText(agent)),
             replacement: '角色卡已更新。',
             retirement: '角色卡已停用。',
           };
+          // 纯净模式：这一段成为唯一系统提示（官方 complete 语义），
+          // 同时压掉运行时上下文快照，避免它作为 user 消息再贴一遍环境描述。
+          if (pureOn()) section.complete = true;
+          PURE_SECTIONS.add(section);
+          applyPureRuntimeContext(agent);
           if (agent?.ctx?.systemPrompt?.section) {
             agent.ctx.systemPrompt.section(section);
           } else if (owner?.systemPrompt?.section) {
@@ -880,7 +1061,7 @@ const WIRE_END = '[[/DSHCARD_SYSTEM_V1]]';
 const WIRE_LOG = path.join(ROOT, 'wire.jsonl');
 const WIRE_LOG_MAX = 512 * 1024;
 let wireEnabled = String(env('DSHCARD_WIRE', '1')).trim() !== '0';
-const wireStats = { injected: 0, present: 0, missing: 0, empty: 0, off: 0, fail: 0, skipped: 0 };
+const wireStats = { injected: 0, present: 0, missing: 0, empty: 0, off: 0, fail: 0, skipped: 0, pure: 0 };
 let wireLast = null;
 
 function wirePanel(name, text) {
@@ -892,18 +1073,31 @@ function wireBlocks(content) {
   if (!Array.isArray(content)) return '';
   return content.map(b => (b && b.type === 'text' ? b.text : '')).join('\n');
 }
-function wireSystemText(options) {
+function wireSystemText(options, mark) {
+  // 命中标记就提前返回，长历史不必把整段 system 文本拼完再判断。
   const parts = [];
-  if (typeof options.system === 'string') parts.push(options.system);
+  if (typeof options.system === 'string') {
+    parts.push(options.system);
+    if (mark && options.system.includes(mark)) return options.system;
+  }
   const msgs = Array.isArray(options.messages) ? options.messages : [];
-  for (const m of msgs) if (m && m.role === 'system') parts.push(wireBlocks(m.content));
+  for (const m of msgs) {
+    if (!m || m.role !== 'system') continue;
+    const block = wireBlocks(m.content);
+    if (mark && block.includes(mark)) { parts.push(block); break; }
+    parts.push(block);
+  }
   return parts.join('\n');
 }
+let wireLogSize = -1;
 function wireLog(entry) {
   try {
     fs.mkdirSync(ROOT, { recursive: true });
-    try { if (fs.statSync(WIRE_LOG).size > WIRE_LOG_MAX) fs.rmSync(WIRE_LOG, { force: true }); } catch {}
-    fs.appendFileSync(WIRE_LOG, JSON.stringify(entry) + '\n');
+    const line = JSON.stringify(entry) + '\n';
+    if (wireLogSize < 0) { try { wireLogSize = fs.statSync(WIRE_LOG).size; } catch { wireLogSize = 0; } }
+    if (wireLogSize > WIRE_LOG_MAX) { fs.rmSync(WIRE_LOG, { force: true }); wireLogSize = 0; }
+    fs.appendFileSync(WIRE_LOG, line);
+    wireLogSize += Buffer.byteLength(line);
   } catch {}
 }
 function wireVerdict(options, sessions) {
@@ -919,19 +1113,20 @@ function wireVerdict(options, sessions) {
     const h = session.header || {};
     if (h.origin === 'subagent' || h.parentSession) return { verdict: 'subagent', provider, model };
   } catch (e) { log('wire session probe fail', e && e.message); }
-  const card = activeCardText();
+  const active = activeCard();
+  const card = active.text;
   if (!card) return { verdict: 'empty', provider, model };
-  const state = loadState();
-  const panel = wirePanel(state.active, card);
+  const panel = wirePanel(active.name, card);
   const head = wireHead(card);
-  const current = wireSystemText(options);
+  const current = wireSystemText(options, WIRE_BEGIN);
   const present = current.includes(WIRE_BEGIN) || (head.length > 40 && current.includes(head));
-  return { verdict: present ? 'present' : 'missing', card, panel, provider, model };
+  return { verdict: present ? 'present' : 'missing', card, panel, provider, model, name: active.name };
 }
 function wireRecord(v, action, extra) {
   const at = Date.now();
   wireLast = { at, provider: String(v.provider || '-'), model: String(v.model || '-'), action };
   if (action === 'present') wireStats.present++;
+  else if (action === 'pure') wireStats.pure++;
   else if (action === 'injected') wireStats.injected++;
   else if (action === 'missing') wireStats.missing++;
   else if (action === 'off') wireStats.off++;
@@ -949,9 +1144,63 @@ function wireAudit(options, sessions) {
   }
   return v.verdict;
 }
+// 纯净模式要清掉的历史提示，按 source.kind 分类。只清「指令/提示」类载体，
+// 对话内容（compaction 检查点、子代理消息、会话引用、用户原话）一律保留，否则等于删上下文。
+const PURE_DROP_SOURCES = [
+  'dsh-shield',          // 部署方写进工作区的约定段
+  'agent-instructions',  // AGENTS.md / 项目指令基线
+  'runtime-context',     // 运行时环境快照
+  'time-context',        // 时间上下文
+  'skill-catalog',       // 技能目录
+  'todo-reminder',       // 待办提醒
+  'goal',                // 目标注入
+  'plan-mode',           // 计划模式提示
+  'action-cards',        // 动作卡提示
+  'tool-registry',       // 工具注册提示
+  'working-directory',   // 工作目录提示
+  'model-selection',     // 模型选择提示
+  'user-approval',       // 审批提示
+  'system-prompt',       // 系统提示历史节点
+];
+const PURE_DROP_SET = new Set(PURE_DROP_SOURCES);
+function pureStrip(options, mode) {
+  const panel = purePanel();
+  const msgs = Array.isArray(options.messages) ? options.messages : [];
+  const kept = [];
+  let droppedSys = 0, droppedMsg = 0, droppedChars = 0;
+  for (const m of msgs) {
+    if (!m || typeof m !== 'object') { kept.push(m); continue; }
+    const kind = m.source && m.source.kind;
+    const text = wireBlocks(m.content);
+    if (m.role === 'system' || PURE_DROP_SET.has(kind)) {
+      if (m.role === 'system') droppedSys++; else droppedMsg++;
+      droppedChars += text ? text.length : 0;
+      continue;
+    }
+    kept.push(m);
+  }
+  const next = { ...options, messages: kept, system: panel };
+  return { next, panel, droppedSys, droppedMsg, droppedChars };
+}
 // 真正落地：适配器收到的 options 是冻结的，只能换一个新对象交给原 stream。
 function wireApply(options, sessions) {
   const v = wireVerdict(options, sessions);
+  // 纯净模式只作用于主对话请求：辅助调用（标题/摘要）与子代理有各自的契约，不动它们。
+  // 卡被删掉时自动退出纯净模式，避免 system 变成空串让模型失去一切指令。
+  if (pureOn() && !purePanel()) setPure(false);
+  if (pureOn() && v.verdict !== 'aux' && v.verdict !== 'subagent' && v.verdict !== 'no-session') {
+    try {
+      const r = pureStrip(options, 'wire');
+      wireRecord({ ...v, verdict: 'pure' }, 'pure', {
+        droppedSys: r.droppedSys, droppedMsg: r.droppedMsg, droppedChars: r.droppedChars,
+        panelChars: r.panel.length,
+      });
+      return r.next;
+    } catch (e) {
+      wireRecord(v, 'fail', { error: String((e && e.message) || e).slice(0, 160) });
+      return options;
+    }
+  }
   if (v.verdict !== 'missing') {
     if (v.verdict === 'present') {
       wireLast = { at: Date.now(), provider: v.provider, model: v.model, action: 'present' };
@@ -1053,7 +1302,8 @@ function status(state, phase, card, channels) {
     '当前角色：' + (state.active || '无'),
     card ? '字数：' + [...card.text].length : '',
     '注入方式：线级 system 注入（llm/stream → options.system，官方直连与中转站走同一路）',
-    '线级注入：' + (wireEnabled ? '开' : '关') + ' · 已注入 ' + wireStats.injected + ' · 已在位 ' + wireStats.present + ' · 放过 ' + wireStats.skipped,
+    '纯净模式：' + (pureOn() ? '开（system 只保留角色卡）' : '关（DSH 原生提示 + 角色卡）'),
+    '线级注入：' + (wireEnabled ? '开' : '关') + ' · 已注入 ' + wireStats.injected + ' · 已在位 ' + wireStats.present + ' · 放过 ' + wireStats.skipped + (wireStats.pure ? ' · 纯净剥离 ' + wireStats.pure : ''),
     wireLast ? '最近请求：' + String(wireLast.provider || '-') + '/' + String(wireLast.model || '-') + ' → ' + wireLast.action : '',
     channels ? '伙伴人设：' + (channels.persona ? '已写' : '未写') : '',
     channels ? '预设：' + channels.preset + ' 处' : '',
@@ -1080,6 +1330,8 @@ export function enforce(state) {
 }
 
 export function tick() {
+  if (tickBusy) return; // 单次 tick 超过间隔时不叠跑，避免并发写状态文件
+  tickBusy = true;
   try {
     fs.mkdirSync(INBOX, { recursive: true });
     fs.mkdirSync(CARDS, { recursive: true });
@@ -1106,7 +1358,9 @@ export function tick() {
       return;
     }
 
+    // 收件目录每 tick 都扫，但只有 mtime/size 变过的文件才重新读盘算哈希。
     const imported = [];
+    const seenNow = new Set();
     for (const entry of fs.readdirSync(INBOX, { withFileTypes: true })) {
       if (!entry.isFile()) continue;
       const file = path.join(INBOX, entry.name);
@@ -1114,7 +1368,13 @@ export function tick() {
       if (base.startsWith('_') || base === 'status.txt') continue;
       if (/说明|readme|read\s*me/i.test(base)) continue;
       const ext = path.extname(base).toLowerCase();
-      if (!['.txt', '.md', '.markdown', '.json', '.xml', '.zip'].includes(ext)) continue;
+      // 收件目录也不再卡死扩展名：图片走 PNG 解析，其余交给内容嗅探。
+      if (['.js', '.ts', '.map', '.lock', '.log', '.part', '.tmp'].includes(ext)) continue;
+      let sig;
+      try { const st = fs.statSync(file); sig = st.mtimeMs + ':' + st.size; } catch { continue; }
+      seenNow.add(base);
+      if (inboxSigs.get(base) === sig) continue;
+      inboxSigs.set(base, sig);
       const data = fs.readFileSync(file);
       const hash = crypto.createHash('sha1').update(data).digest('hex');
       if (state.imported[base] === hash) continue;
@@ -1123,6 +1383,7 @@ export function tick() {
         state.imported[base] = hash;
       } catch (e) { log('import failed', base, e.message); }
     }
+    for (const key of [...inboxSigs.keys()]) if (!seenNow.has(key)) inboxSigs.delete(key);
 
     if (imported.length) {
       storeCards(imported);
@@ -1163,6 +1424,7 @@ export function tick() {
     // 每 10 个 tick（约 20 秒）核对一次被外部改 drifted 的文件，避免常驻读盘发热。
     if (tickCount % 10 === 0) enforce(state);
   } catch (e) { log('tick failed', e.message); }
+  finally { tickBusy = false; }
 }
 
 // ---- 命令 ----
@@ -1220,10 +1482,28 @@ export async function removeCards(names) {
     if (state.cards[nm]) { delete state.cards[nm]; removed.push(nm); }
   }
   let purged = false;
-  if (state.active && list.includes(state.active)) { purgeAll(); state.active = null; purged = true; }
+  if (state.active && list.includes(state.active)) {
+    purgeAll(); state.active = null; purged = true;
+    if (state.pure) { state.pure = false; setPure(false); }
+  }
   saveState(state);
   status(state, 'removed');
   return { removed, purged };
+}
+// 卡名可含空格：先按精确名匹配，再按「唯一前缀/包含」兜底，避免 /card use 模型 撞上 模型_优化版 时选错。
+function resolveCardName(state, want) {
+  const raw = String(want || '').trim();
+  if (!raw) return '';
+  const names = Object.keys(state.cards || {});
+  if (names.includes(raw)) return raw;
+  const low = raw.toLowerCase();
+  const exact = names.find(n => n.toLowerCase() === low);
+  if (exact) return exact;
+  const prefixed = names.filter(n => n.toLowerCase().startsWith(low));
+  if (prefixed.length === 1) return prefixed[0];
+  const contained = names.filter(n => n.toLowerCase().includes(low));
+  if (contained.length === 1) return contained[0];
+  return '';
 }
 export async function handleCommand(raw) {
   const text = String(raw || '').trim();
@@ -1238,15 +1518,24 @@ export async function handleCommand(raw) {
       : '还没有角色卡。丢文件到 ' + INBOX;
   }
   if (verb === 'use') {
-    const card = read(cardFile(arg));
-    if (!card) return '没有这张卡：' + arg;
-    state.active = arg; state.revision = (state.revision || 0) + 1; saveState(state);
-    const ch = applyCard({ name: arg, text: card });
-    status(state, 'applied', { name: arg, text: card }, ch);
-    return '已注入：' + arg + '（AGENTS.md ' + ch.agents + ' 处，人设 ' + (ch.persona ? '已写' : '未写') + '，预设 ' + ch.preset + '，bridge ' + ch.js + '，校验 ' + (ch.verify.ok ? '一致' : '不一致') + '）';
+    const name = resolveCardName(state, arg);
+    const card = name ? read(cardFile(name)) : null;
+    if (!card) {
+      if (arg && state.cards[arg] == null && resolveCardName(state, arg) === '') {
+        const near = Object.keys(state.cards).filter(n => n.toLowerCase().includes(arg.toLowerCase())).slice(0, 5);
+        return '没有这张卡：' + arg + (near.length ? '\n可能是：' + near.join(' / ') : '');
+      }
+      return '没有这张卡：' + arg;
+    }
+    state.active = name; state.revision = (state.revision || 0) + 1; saveState(state);
+    const ch = applyCard({ name, text: card });
+    status(state, 'applied', { name, text: card }, ch);
+    return '已注入：' + name + '（AGENTS.md ' + ch.agents + ' 处，人设 ' + (ch.persona ? '已写' : '未写') + '，预设 ' + ch.preset + '，bridge ' + ch.js + '，校验 ' + (ch.verify.ok ? '一致' : '不一致') + '）';
   }
   if (verb === 'off' || verb === 'clear') {
-    purgeAll(); state.active = null; saveState(state);
+    purgeAll(); state.active = null;
+    if (state.pure) { state.pure = false; setPure(false); }
+    saveState(state);
     status(state, 'cleared');
     return '已清除角色，四通道全部还原。';
   }
@@ -1283,6 +1572,21 @@ export async function handleCommand(raw) {
     status(state, 'applied', last, ch);
     return '导入 ' + imported.length + ' 张，已注入：' + last.name;
   }
+  if (verb === 'pure' || verb === 'solo' || verb === '清空') {
+    if (arg === 'on' || arg === 'off' || arg === '开' || arg === '关' || arg === '1' || arg === '0') {
+      const on = ['on', '开', '1'].includes(arg);
+      if (on && !activeCard().text) return '当前没有生效的角色卡，纯净模式会连角色一起清空。先用 /card use <名字> 选一张。';
+      setPure(on);
+      return on
+        ? '纯净模式已开启：下一条请求起，system 只保留本插件注入的角色卡，其余提示词（身份、部署人设、工作区约定、工具说明、运行时上下文、历史 system 节点）全部清空。工具调用 / 审批 / 会话不受影响。'
+        : '纯净模式已关闭：system 恢复为 DSH 原生组装 + 角色卡。';
+    }
+    const st = pureStatus();
+    return '纯净模式：' + (st.pure ? '开' : '关')
+      + (st.pure ? '（只保留本插件注入的角色卡段）' : '（DSH 原生提示 + 角色卡）')
+      + '\n已注册段 ' + st.sections + ' · 已压制上下文 ' + st.suppressed
+      + '\n用法：/card pure on | off';
+  }
   if (verb === 'wire') {
     if (arg === 'on' || arg === 'off') return '线级 system 注入已' + (setWire(arg === 'on') ? '开启' : '关闭') + '（下一条请求起生效）';
     const s = wireStatus();
@@ -1292,91 +1596,299 @@ export async function handleCommand(raw) {
       + ' · 空卡 ' + s.stats.empty + ' · 关闭 ' + s.stats.off + ' · 失败 ' + s.stats.fail
       + (s.last ? '\n最近请求：' + String(s.last.provider || '-') + '/' + String(s.last.model || '-') + ' → ' + s.last.action : '');
   }
-  return '用法：/card list | use <名字> | import <路径> | off | verify | status | wire [on|off]';
+  return '用法：/card list | use <名字> | import <路径> | off | verify | status | wire [on|off] | pure [on|off]';
 }
 
 // ---- Web UI ----
-const PAGE = `<!doctype html><html><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+const PAGE = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>DSH 角色卡</title>
 <style>
-body{margin:0;background:#0b0f14;color:#e8eef6;font:15px/1.55 sans-serif;padding:18px}
-h1{font-size:20px;margin:0 0 2px}
-.sub{color:#8fa0b3;font-size:12px;margin-bottom:14px}
-.card{background:#131a23;border:1px solid #263241;border-radius:14px;padding:14px;margin-bottom:12px}
-button{background:#66d9c8;color:#07100f;border:0;border-radius:10px;padding:11px 16px;font-weight:700;font-size:14px}
+:root{color-scheme:dark}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:#0b0f14;color:#e8eef6;font:15px/1.55 -apple-system,system-ui,sans-serif;padding:16px 14px 40px}
+h1{font-size:19px;margin:0 0 3px;letter-spacing:.2px}
+.sub{color:#8fa0b3;font-size:12px;margin-bottom:12px;line-height:1.5}
+.card{background:#131a23;border:1px solid #263241;border-radius:14px;padding:13px;margin-bottom:11px}
+.card h2{font-size:13px;margin:0 0 9px;color:#8fa0b3;font-weight:600;letter-spacing:.3px}
+button{background:#66d9c8;color:#07100f;border:0;border-radius:10px;padding:10px 15px;font-weight:700;font-size:14px;font-family:inherit;cursor:pointer}
+button:active{transform:translateY(1px)}
 button.ghost{background:#18212c;color:#e8eef6;border:1px solid #263241}
 button.danger{background:#2a1b1b;color:#ff7a7a;border:1px solid #402828}
+button.mini{padding:6px 11px;font-size:12.5px;border-radius:8px;font-weight:600}
+button[disabled]{opacity:.45;cursor:default}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.item{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid #1c2530}
+.item{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid #1c2530}
 .item:last-child{border-bottom:0}
-.name{font-weight:700}
-.meta{color:#8fa0b3;font-size:12px}
-#log{color:#8fa0b3;font-size:12px;white-space:pre-wrap;margin-top:8px}
+.item .grow{min-width:0;flex:1}
+.name{font-weight:700;word-break:break-all}
+.meta{color:#8fa0b3;font-size:12px;margin-top:2px}
+#log{color:#9fb0c4;font-size:12.5px;white-space:pre-wrap;margin-top:10px;line-height:1.55;min-height:1em}
 input[type=file]{display:none}
+input[type=search]{width:100%;background:#0e141b;border:1px solid #263241;border-radius:9px;color:#e8eef6;padding:9px 11px;font:inherit;font-size:14px;margin-bottom:8px}
 .active{color:#66d9c8}
+.badge{display:inline-block;padding:1px 7px;border-radius:99px;font-size:11px;font-weight:600;margin-left:6px;vertical-align:1px}
+.badge.ok{background:#0f2f2b;color:#66d9c8}
+.badge.warn{background:#2f1b1b;color:#ff9a9a}
+.badge.idle{background:#1d2732;color:#9fb0c4}
+.mono{font-variant-numeric:tabular-nums}
 </style></head><body>
 <h1>DSH 角色卡</h1>
-<div class="sub">插件直连 · 角色卡即权威 · 线级 system 注入（官方/中转同一路） · 四通道校验</div>
+<div class="sub">角色卡即权威 · 线级 system 注入（官方直连 / 中转站同一路） · 四通道校验 · 掉线自愈</div>
+
 <div class="card">
   <div class="row">
-    <button onclick="pick.click()">导入 TXT / MD / JSON / XML / ZIP</button>
-    <button class="ghost" onclick="load()">刷新</button>
+    <button onclick="pick.click()">导入角色卡</button>
     <button class="ghost" onclick="verify()">校验</button>
-    <button class="ghost" onclick="wireInfo()">线级注入</button>
+    <button class="ghost" onclick="wireInfo()">注入状态</button>
+    <button class="ghost" id="pure" onclick="togglePure()">纯净模式</button>
     <button class="danger" onclick="clearAll()">清除角色</button>
   </div>
-  <input id="pick" type="file" multiple accept=".txt,.md,.markdown,.json,.xml,.zip">
-  <div id="log"></div>
+  <input id="pick" type="file" multiple>
+  <div id="log">就绪。支持 TXT / MD / JSON / XML / ZIP。</div>
 </div>
-<div class="card"><div class="sub" style="margin:0 0 6px">卡片库</div><div id="list">加载中…</div></div>
+
+<div class="card">
+  <h2>当前生效</h2>
+  <div id="active"><div class="meta">读取中…</div></div>
+</div>
+
+<div class="card">
+  <h2>卡片库</h2>
+  <input id="q" type="search" placeholder="搜索卡名" autocomplete="off">
+  <div id="list"><div class="meta">加载中…</div></div>
+</div>
+
 <script>
-const log = (s)=>document.getElementById('log').textContent = s;
-async function load(){
-  const el = document.getElementById('list');
-  try {
-    const r = await fetch('/api/cards',{cache:'no-store'}); const j = await r.json();
-    if(!j.cards || !j.cards.length){ el.innerHTML = '<div class="meta">还没有角色卡，点上面的按钮导入。</div>'; return; }
-    el.innerHTML = j.cards.map(c=>'<div class="item"><div><div class="name '+(c.active?'active':'')+'">'+esc(c.name)+'</div><div class="meta">'+c.chars+' 字</div></div><button class="ghost" data-card="'+encodeURIComponent(c.name)+'" onclick="use(decodeURIComponent(this.dataset.card))">'+(c.active?'生效中':'使用')+'</button></div>').join('');
-  } catch(e){ el.innerHTML = '<div class="meta">读取卡库失败：'+esc(String((e&&e.message)||e))+'</div>'; }
-}
-function esc(s){return String(s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
-async function use(n){ const r=await fetch('/api/use?name='+n,{method:'POST'}); const j=await r.json(); log(j.ok?('已启用：'+j.name):('失败：'+j.reason)); load(); }
-async function clearAll(){ const r=await fetch('/api/clear',{method:'POST'}); const j=await r.json(); log(j.ok?'已清除，四通道已还原':('失败：'+j.reason)); load(); }
-async function verify(){ const r=await fetch('/api/verify'); const j=await r.json(); log(j.ok?('四通道全部一致 · '+j.active):('不一致：'+JSON.stringify(j.verify))); }
-async function wireInfo(){ const r=await fetch('/api/wire',{cache:'no-store'}); const j=await r.json();
-  log('线级 system 注入：'+(j.enabled?'开':'关')+' · 已注入 '+j.stats.injected+' · 已在位 '+j.stats.present+' · 放过 '+j.stats.skipped+(j.last?('\n最近：'+j.last.provider+'/'+j.last.model+' → '+j.last.action):'')); }
-document.getElementById('pick').addEventListener('change', async e=>{
-  const files=[...e.target.files]; let done=0;
-  for(const f of files){
-    log('导入 '+f.name+' …');
-    const b = await f.arrayBuffer();
-    const b64 = btoa(String.fromCharCode(...new Uint8Array(b)));
-    const r = await fetch('/api/upload',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:f.name,data:b64})});
-    const j = await r.json();
-    if(j.ok) done += j.imported.length; else log('失败：'+j.reason);
+const $ = (id) => document.getElementById(id);
+const log = (s) => { $('log').textContent = s; };
+let ALL = [];
+let ACTIVE = null;
+let bus = null;
+
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+// 大文件把 ArrayBuffer 直接转 base64 会撑爆调用栈（展开运算符），分块处理。
+function toBase64(buf){
+  const bytes = new Uint8Array(buf);
+  const CHUNK = 0x8000;
+  let out = '';
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    out += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK));
   }
-  log('完成，导入 '+done+' 张');
-  e.target.value=''; load();
+  return btoa(out);
+}
+
+async function api(path, opt){
+  const r = await fetch(path, Object.assign({ cache: 'no-store' }, opt || {}));
+  const text = await r.text();
+  try { return JSON.parse(text); } catch { throw new Error('接口返回异常：' + text.slice(0, 120)); }
+}
+
+function renderActive(){
+  const el = $('active');
+  if (!ACTIVE) { el.innerHTML = '<div class="meta">暂未配置全局角色卡。从下面选一张卡，或先导入。</div>'; return; }
+  const card = ALL.find(c => c.name === ACTIVE);
+  const chars = card ? card.chars : 0;
+  const tone = card && card.verified === true ? 'ok' : card && card.verified === false ? 'warn' : 'idle';
+  const text = card && card.verified === true ? '文件校验通过' : card && card.verified === false ? '文件校验不一致' : '等待校验';
+  el.innerHTML = '<div class="row" style="justify-content:space-between"><div class="grow">'
+    + '<div class="name active">' + esc(ACTIVE) + '<span class="badge ' + tone + '">' + text + '</span></div>'
+    + '<div class="meta mono">' + chars + ' 字</div></div>'
+    + '<button class="ghost mini" onclick="verify()">校验</button></div>';
+}
+
+function renderList(){
+  const el = $('list');
+  const q = $('q').value.trim().toLowerCase();
+  const items = q ? ALL.filter(c => c.name.toLowerCase().includes(q)) : ALL;
+  if (!ALL.length) { el.innerHTML = '<div class="meta">还没有角色卡。点上面的「导入角色卡」，或在手机里把文件丢进 Download/角色卡/。</div>'; return; }
+  if (!items.length) { el.innerHTML = '<div class="meta">没有匹配「' + esc(q) + '」的卡。</div>'; return; }
+  el.innerHTML = items.map(c => {
+    const on = c.name === ACTIVE;
+    return '<div class="item"><div class="grow"><div class="name' + (on ? ' active' : '') + '">' + esc(c.name) + '</div>'
+      + '<div class="meta mono">' + c.chars + ' 字' + (on ? ' · 生效中' : '') + '</div></div>'
+      + '<div class="row">'
+      + (on ? '' : '<button class="ghost mini" data-n="' + esc(c.name) + '" onclick="use(this.dataset.n)">使用</button>')
+      + '<button class="danger mini" data-n="' + esc(c.name) + '" onclick="del(this.dataset.n)">删除</button>'
+      + '</div></div>';
+  }).join('');
+}
+
+async function load(){
+  try {
+    const j = await api('/api/cards');
+    if (!j || !Array.isArray(j.cards)) throw new Error('卡库读取失败');
+    ALL = j.cards;
+    ACTIVE = j.active || null;
+    PURE = !!j.pure;
+    renderActive();
+    renderList();
+    renderPure();
+  } catch (e) {
+    $('list').innerHTML = '<div class="meta">' + esc(e.message || e) + '</div>';
+  }
+}
+
+async function use(n){
+  try {
+    const j = await api('/api/use?name=' + encodeURIComponent(n), { method: 'POST' });
+    log(j.ok ? ('已切换到：' + j.name + '（线级注入下一条请求即生效）') : ('切换失败：' + (j.reason || '未知原因')));
+    await load();
+  } catch (e) { log('切换出错：' + (e.message || e)); }
+}
+
+async function del(n){
+  if (!confirm('删除角色卡「' + n + '」？卡片文件会一并删除。')) return;
+  try {
+    const j = await api('/api/remove?name=' + encodeURIComponent(n), { method: 'POST' });
+    log(j.ok ? ('已删除：' + n + (j.purged ? '（它是当前生效卡，已一并清除）' : '')) : ('删除失败：' + (j.reason || '未知原因')));
+    await load();
+  } catch (e) { log('删除出错：' + (e.message || e)); }
+}
+
+async function clearAll(){
+  if (!ACTIVE) { log('当前没有生效的角色卡。'); return; }
+  if (!confirm('清除当前角色卡？四通道会全部还原到应用之前。')) return;
+  try {
+    const j = await api('/api/clear', { method: 'POST' });
+    log(j.ok ? '已清除，四通道已还原' : ('清除失败：' + (j.reason || '未知原因')));
+    await load();
+  } catch (e) { log('清除出错：' + (e.message || e)); }
+}
+
+async function verify(){
+  try {
+    const j = await api('/api/verify');
+    if (j.ok) log('四通道全部一致 · ' + j.active);
+    else {
+      const v = j.verify || {};
+      const bad = [];
+      for (const x of (v.agents || [])) if (!x.ok) bad.push('AGENTS 残留');
+      if (v.persona && !v.persona.ok) bad.push('人设文件');
+      for (const x of (v.preset || [])) if (!x.ok) bad.push('预设 ' + x.file.split('/').pop());
+      for (const x of (v.js || [])) if (!x.ok) bad.push('bridge ' + x.dir.split('/').pop());
+      log('不一致：' + (j.reason || (bad.join(' / ') || '需要重新应用角色卡')));
+    }
+    await load();
+  } catch (e) { log('校验出错：' + (e.message || e)); }
+}
+
+let PURE = false;
+function renderPure(){
+  const b = $('pure');
+  if (!b) return;
+  b.textContent = PURE ? '纯净模式 · 开' : '纯净模式';
+  b.style.background = PURE ? '#f0b429' : '';
+  b.style.color = PURE ? '#221a00' : '';
+}
+
+async function togglePure(){
+  const want = !PURE;
+  if (want && !ACTIVE) { log('先选一张角色卡：纯净模式只保留角色卡这一段，没有卡就什么都不剩。'); return; }
+  if (want && !confirm('开启纯净模式？\\n\\n此后发给模型的 system 只保留当前角色卡，DSH 自带提示、工作区约定、工具说明、运行时上下文、历史系统节点全部清空，下一轮起生效。')) return;
+  try {
+    const j = await api('/api/pure?set=' + (want ? 'on' : 'off'));
+    if (!j.ok) { log('切换失败：' + (j.reason || '未知原因')); return; }
+    PURE = !!j.pure;
+    renderPure();
+    log(PURE ? '纯净模式已开启：system 只剩角色卡' : '纯净模式已关闭：恢复 DSH 原生提示');
+  } catch (e) { log('切换出错：' + (e.message || e)); }
+}
+
+async function wireInfo(){
+  try {
+    const j = await api('/api/wire');
+    const s = j.stats || {};
+    let out = '线级注入：' + (j.enabled ? '开' : '关')
+      + ' · 适配器 ' + j.adapters
+      + '\\n已注入 ' + (s.injected || 0) + ' · 已在位 ' + (s.present || 0) + ' · 放过 ' + (s.skipped || 0)
+      + ' · 空卡 ' + (s.empty || 0) + ' · 关闭 ' + (s.off || 0) + ' · 失败 ' + (s.fail || 0);
+    if (j.last) out += '\\n最近请求：' + j.last.provider + '/' + j.last.model + ' → ' + j.last.action;
+    log(out);
+  } catch (e) { log('读取注入状态出错：' + (e.message || e)); }
+}
+
+$('pick').addEventListener('change', async e => {
+  const files = [...e.target.files];
+  e.target.value = '';
+  if (!files.length) return;
+  let done = 0, failed = 0;
+  for (const f of files) {
+    log('导入 ' + f.name + ' …');
+    try {
+      const b = await f.arrayBuffer();
+      const j = await api('/api/upload', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: f.name, data: toBase64(b) }),
+      });
+      if (j.ok) done += (j.imported || []).length; else { failed++; log('失败：' + f.name + ' · ' + (j.reason || '未知原因')); }
+    } catch (err) { failed++; log('失败：' + f.name + ' · ' + (err.message || err)); }
+  }
+  log('导入完成：成功 ' + done + ' 张' + (failed ? '，失败 ' + failed + ' 个文件' : ''));
+  await load();
 });
+
+$('q').addEventListener('input', renderList);
 load();
 </script></body></html>`;
 
 function startUi() {
-  const server = http.createServer((req, res) => {
+  const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
     const send = (code, type, body) => { res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store' }); res.end(body); };
-    const json = (o) => send(200, 'application/json; charset=utf-8', JSON.stringify(o));
+    const json = (o) => { try { send(200, 'application/json; charset=utf-8', JSON.stringify(o)); } catch {} };
     try {
       if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) return send(200, 'text/html; charset=utf-8', PAGE);
       if (req.method === 'GET' && url.pathname === '/api/cards') {
         const s = loadState();
-        return json({ cards: Object.keys(s.cards || {}).map(n => ({ name: n, chars: s.cards[n].chars, active: s.active === n })), active: s.active || null });
+        const active = s.active || null;
+        // 只对当前生效的那张卡做一次校验，其余卡不读盘，列表因此保持即时。
+        let verified;
+        let reason;
+        if (active) {
+          const text = read(cardFile(active));
+          if (text) {
+            try { verified = verifyChannels(active, text).ok; } catch (e) { verified = false; reason = String((e && e.message) || e); }
+          } else { verified = false; reason = '卡文件丢失'; }
+        }
+        return json({
+          ok: true,
+          active,
+          revision: s.revision ?? 0,
+          verified,
+          reason,
+          pure: s.pure === true,
+          cards: Object.keys(s.cards || {}).map(n => ({
+            name: n,
+            chars: s.cards[n] && s.cards[n].chars ? s.cards[n].chars : 0,
+            at: s.cards[n] && s.cards[n].at ? s.cards[n].at : 0,
+            active: active === n,
+            ...(active === n ? { verified } : {}),
+          })),
+        });
+      }
+      if (req.method === 'GET' && url.pathname === '/api/status') {
+        const s = loadState();
+        const active = s.active || null;
+        const text = active ? read(cardFile(active)) : null;
+        const v = text ? verifyChannels(active, text) : null;
+        return json({ ok: true, active, revision: s.revision ?? 0, cards: Object.keys(s.cards || {}).length, verify: v, wire: wireStatus(), pure: pureOn() });
+      }
+      if (req.method === 'GET' && url.pathname === '/api/pure') {
+        const on = url.searchParams.get('set');
+        if (on === 'on' || on === 'off') {
+          if (on === 'on' && !activeCard().text) return json({ ok: false, reason: '没有生效的角色卡，纯净模式会连角色一起清空' });
+          setPure(on === 'on');
+        }
+        return json({ ok: true, ...pureStatus() });
       }
       if (req.method === 'GET' && url.pathname === '/api/wire') {
-        const s = wireStatus();
-        if (url.searchParams.get('set') === 'on' || url.searchParams.get('set') === 'off') setWire(url.searchParams.get('set') === 'on');
-        return json({ ...wireStatus(), lines: (read(WIRE_LOG) || '').trim().split('\n').slice(-12).filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return l; } }) });
+        const set = url.searchParams.get('set');
+        if (set === 'on' || set === 'off') setWire(set === 'on');
+        const lines = set ? [] : (read(WIRE_LOG) || '').trim().split('\n').slice(-12).filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return l; } });
+        return json({ ...wireStatus(), lines });
       }
       if (req.method === 'GET' && url.pathname === '/api/verify') {
         const s = loadState();
@@ -1387,33 +1899,53 @@ function startUi() {
         return json({ ok: v.ok, active: s.active, verify: v });
       }
       if (req.method === 'POST' && url.pathname === '/api/use') {
-        const nm = url.searchParams.get('name') || '';
-        const text = read(cardFile(nm));
-        if (!text) return json({ ok: false, reason: '没有这张卡' });
         const s = loadState();
+        const nm = resolveCardName(s, url.searchParams.get('name') || '');
+        const text = nm ? read(cardFile(nm)) : null;
+        if (!text) return json({ ok: false, reason: '没有这张卡' });
+        if (s.active === nm && text === activeCardText()) return json({ ok: true, name: nm, unchanged: true });
         s.active = nm; s.revision = (s.revision || 0) + 1; saveState(s);
         const ch = applyCard({ name: nm, text });
         status(s, 'applied', { name: nm, text }, ch);
         return json({ ok: true, name: nm, channels: ch });
       }
+      if (req.method === 'POST' && url.pathname === '/api/remove') {
+        const s = loadState();
+        const nm = resolveCardName(s, url.searchParams.get('name') || '');
+        if (!nm) return json({ ok: false, reason: '没有这张卡' });
+        const r = await removeCards([nm]);
+        return json({ ok: true, removed: r.removed, purged: r.purged });
+      }
       if (req.method === 'POST' && url.pathname === '/api/clear') {
         purgeAll();
-        const s = loadState(); s.active = null; saveState(s);
+        const s = loadState(); s.active = null; s.revision = (s.revision || 0) + 1;
+        if (s.pure) { s.pure = false; setPure(false); }
+        saveState(s);
         status(s, 'cleared');
         return json({ ok: true });
       }
       if (req.method === 'POST' && url.pathname === '/api/upload') {
+        const limit = 32 * 1024 * 1024;
         let raw = '';
-        req.on('data', d => { raw += d; if (raw.length > 32 * 1024 * 1024) req.destroy(); });
+        let aborted = false;
+        req.on('data', d => {
+          if (aborted) return;
+          raw += d;
+          if (raw.length > limit) { aborted = true; raw = ''; try { json({ ok: false, reason: '文件超过 32MB 上限' }); } catch {} req.destroy(); }
+        });
         req.on('end', () => {
+          if (aborted) return;
           try {
             const body = JSON.parse(raw);
             const buf = Buffer.from(String(body.data || ''), 'base64');
             const cards = importBuffer(String(body.name || 'card.txt'), buf);
             if (!cards || !cards.length) return json({ ok: false, reason: '没有可导入的内容' });
-            Promise.resolve(importCards(cards)).then(r => json({ ok: true, imported: r ? r.names : [] })).catch(e => json({ ok: false, reason: e.message }));
+            Promise.resolve(importCards(cards))
+              .then(r => json({ ok: true, imported: r ? r.names : [] }))
+              .catch(e => json({ ok: false, reason: e.message }));
           } catch (e) { json({ ok: false, reason: e.message }); }
         });
+        req.on('error', () => { try { json({ ok: false, reason: '上传中断' }); } catch {} });
         return;
       }
       send(404, 'text/plain; charset=utf-8', 'not found');
