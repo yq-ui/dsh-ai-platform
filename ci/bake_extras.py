@@ -202,7 +202,6 @@ def bake_bundled_plugins(target, overrides, bundles):
     返回需要从 node_modules 删除的插件名集合；manifest 写回由调用方负责。
     """
     # 仓库内的受控覆写：修正内置插件缺陷，每次打包时覆盖同样的 extras 版本。
-    overrides = os.path.join(os.path.dirname(os.path.abspath(__file__)), "overrides")
     if os.path.isdir(overrides):
         apply_overrides(target, overrides)
 
