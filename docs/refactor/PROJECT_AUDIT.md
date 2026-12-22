@@ -115,7 +115,8 @@ app/lib/main.dart
 ## 8. 重构实施路径（审批后执行）
 
 - **A 审计与基线**：本目录 7 份文档 + baseline CI 结果。
-- **B 设计系统**：新增 `dafeiyu` 内置 ThemePack、品牌 token（纸白/墨灰/雾灰/靛蓝/淡青蓝）、大肥鱼字标与头像/主视觉组件、公共卡片/按钮/输入栏/空状态样式；默认启用新主题。
+- **B 设计系统（已完成最小闭环）**：新增 `dafeiyu` 内置 ThemePack、品牌 token、`ui/common/dafeiyu_brand.dart`（头像/字标/资料卡/横幅/纸感卡片）、默认主题切换、墨灰水墨背景变体、空状态主视觉与测试；详情见 `docs/refactor/DESIGN_SYSTEM.md`。
+  - 说明：公共按钮/输入栏的进一步统一在 C–H 按页面落点继续；当前主题包已通过 `ThemeStyle` 全局投影影响 header/composer/bubble/code/suggestion 等组件。
 - **C 首页与导航**：首页会话入口、抽屉分组、快捷面板、模式切换、工作区入口的视觉统一；保留 `dshgo://open/*` 全部 id 与路由。
 - **D 聊天**：输入区、消息气泡、空状态、会话列表项、工具/图片/代码块在主题包下的外观校准；不改流式状态机。
 - **E Agent/团队/思维图谱**：Agent 团队页、BOT 页、trace map 的外观统一与入口整理。
@@ -146,5 +147,7 @@ app/lib/main.dart
 - [x] `docs/refactor/BUSINESS_CALL_CHAINS.md`
 - [x] `docs/refactor/DATA_AND_SERVICE_MAP.md`
 - [x] `docs/refactor/PERMISSION_MAP.md`
-- [ ] `docs/refactor/BASELINE_TEST_REPORT.md`（等待云端 baseline CI 结果回填）
-- [x] 工作树未修改 UI/业务源码（仅新增本目录文档）
+- [x] `docs/refactor/BASELINE_TEST_REPORT.md`（云端 baseline CI `51082169324` 最终结果已回填）
+- [x] 工作树在 A 阶段未修改 UI/业务源码（仅新增本目录文档）
+
+> 说明：A 阶段完成后已进入 B 阶段并继续 C–F 的入口页视觉统一，详见 `docs/refactor/DESIGN_SYSTEM.md` 与分支提交记录；本清单只标记 A 阶段审计文档是否完成，不代表全部重构阶段已完成。
