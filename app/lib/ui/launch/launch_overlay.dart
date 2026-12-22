@@ -23,6 +23,7 @@ import '../../runtime/runtime_bridge.dart';
 import '../../runtime/runtime_state.dart';
 import '../../state/app_info.dart';
 import '../theme/theme.dart';
+import '../common/fish_paper.dart';
 import 'whale_painter.dart';
 
 /// Where the launch screen goes: over everything in the app (MaterialApp.builder), for as long
@@ -161,6 +162,7 @@ class _LaunchOverlayState extends State<LaunchOverlay> with TickerProviderStateM
   bool _hushed = false;
   WhaleScene? _whale;
 
+
   LaunchController get _c => widget.controller;
 
   @override
@@ -192,6 +194,7 @@ class _LaunchOverlayState extends State<LaunchOverlay> with TickerProviderStateM
     _custom.dispose();
     _leave.dispose();
     _whale?.dispose();
+
     super.dispose();
   }
 
@@ -286,16 +289,6 @@ class _LaunchOverlayState extends State<LaunchOverlay> with TickerProviderStateM
     final leaving = _c.phase == LaunchPhase.leaving;
     final cover = _c.phase == LaunchPhase.cover;
     final custom = _c.custom;
-    // The default motion, once the system has handed over: the whale. Before it, with 减少动画, or
-    // under the user's own picture: the system's icon, still.
-    final whale = !cover && !_c.showsCustom && !reduced;
-    final scene = whale
-        ? (_whale ??= WhaleScene(
-            dark: snapshot.dark,
-            icon: _c.systemIcon ? snapshot.icon : null,
-            text: Theme.of(context).textTheme.bodyMedium,
-          ))
-        : null;
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: dshSystemOverlay(snapshot.dark ? Brightness.dark : Brightness.light),
       child: IgnorePointer(
@@ -318,11 +311,21 @@ class _LaunchOverlayState extends State<LaunchOverlay> with TickerProviderStateM
                     fit: StackFit.expand,
                     children: [
                       LaunchBackground(snapshot: snapshot),
-                      if (scene != null)
+                      if (!cover && !_c.showsCustom && !reduced && DshThemeStyle.of(context).pack?.id == ThemePack.dafeiyuId)
+                        FishLaunch(key: reduced ? null : LaunchOverlay.whaleKey, motion:_play, reduced:reduced)
+                      else if (!cover && !_c.showsCustom && !reduced)
                         RepaintBoundary(
                           child: CustomPaint(
                             key: LaunchOverlay.whaleKey,
-                            painter: WhalePainter(scene: scene, cover: square, progress: _play),
+                            painter: WhalePainter(
+                              scene: _whale ??= WhaleScene(
+                                dark: snapshot.dark,
+                                icon: _c.systemIcon ? snapshot.icon : null,
+                                text: Theme.of(context).textTheme.bodyMedium,
+                              ),
+                              cover: square,
+                              progress: _play,
+                            ),
                           ),
                         )
                       else

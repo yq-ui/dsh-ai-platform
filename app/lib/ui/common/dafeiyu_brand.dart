@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../theme/whale_girl_sprite.dart';
+import 'fish_paper.dart';
 
 /// Brand copy for the Dafeiyu visual identity. Kept here instead of changing
 /// [AppInfo.name] so system labels, package identity and tests stay stable.
@@ -38,17 +38,7 @@ class DafeiyuAvatar extends StatelessWidget {
               : null,
         ),
         clipBehavior: Clip.antiAlias,
-        child: Padding(
-          padding: EdgeInsets.all(size * 0.06),
-          child: FittedBox(
-            fit: BoxFit.contain,
-            child: SizedBox(
-              width: 59,
-              height: 55,
-              child: WhaleGirlSprite(pose: WhaleGirlPose.happy, scale: 1, animate: false),
-            ),
-          ),
-        ),
+        child: const FishArt('portrait'),
       ),
     );
   }

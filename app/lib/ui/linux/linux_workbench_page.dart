@@ -4,7 +4,10 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../l10n/l10n.dart';
 import '../../linux/linux_state.dart';
+import '../settings/settings_widgets.dart';
+import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import 'linux_desktop_page.dart';
 import 'linux_graphics_settings_page.dart';
@@ -134,36 +137,32 @@ class _LinuxWorkbenchPageState extends ConsumerState<LinuxWorkbenchPage> {
     final preparing = view.installing && !active;
     final scheme = Theme.of(context).colorScheme;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Linux 工作台'),
-        actions: [
-          IconButton(
-            tooltip: '刷新',
-            onPressed: view.busy
-                ? null
-                : () => unawaited(_autoPrepare()),
-            icon: const Icon(AppIcons.refresh),
-          ),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
+    final en = AppLocale.isEnglish;
+    return AppPage.list(
+      title: en ? 'Linux workspace' : 'Linux 工作台',
+      actions: [
+        GlassIconButton(
+          tooltip: en ? 'Refresh' : '刷新',
+          onPressed: view.busy ? null : () => unawaited(_autoPrepare()),
+          icon: AppIcons.refresh,
+        ),
+      ],
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
           if (view.error != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
               child: Text(view.error!, style: TextStyle(color: scheme.error)),
             ),
-          _Section(
-            title: '当前系统',
-            child: Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: scheme.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(12),
-              ),
+          SettingsSection(
+            title: en ? 'Current system' : '当前系统',
+            margin: const EdgeInsets.only(bottom: 16),
+            children: [Padding(
+              padding: const EdgeInsets.all(16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -217,7 +216,7 @@ class _LinuxWorkbenchPageState extends ConsumerState<LinuxWorkbenchPage> {
                   ],
                 ],
               ),
-            ),
+            )],
           ),
           FilledButton.icon(
             onPressed: view.busy || (active && view.activeFull)
@@ -248,41 +247,46 @@ class _LinuxWorkbenchPageState extends ConsumerState<LinuxWorkbenchPage> {
             ),
           ),
           const SizedBox(height: 16),
-          _Section(
-            title: '其他功能',
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                FilledButton.tonal(
-                  onPressed: () => _open(const LinuxDesktopPage()),
-                  child: const Text('Linux 桌面'),
-                ),
-                FilledButton.tonal(
-                  onPressed: () => _open(const LinuxSoftwarePage()),
-                  child: const Text('软件中心'),
-                ),
-                OutlinedButton(
-                  onPressed: () => _open(const LinuxGraphicsSettingsPage()),
-                  child: const Text('图形设置'),
-                ),
-                OutlinedButton(
-                  onPressed: () => _open(const LinuxLogsPage()),
-                  child: const Text('日志'),
-                ),
-                OutlinedButton(
-                  onPressed: () => _open(const LinuxPermissionsPage()),
-                  child: const Text('权限'),
-                ),
-                OutlinedButton(
-                  onPressed: () => _open(const LinuxSnapshotPage()),
-                  child: const Text('快照'),
-                ),
-              ],
-            ),
+            ],
           ),
+        ),
+        SettingsSection(
+          title: en ? 'Tools' : '其他功能',
+          children: [
+            SettingsTile(
+              icon: AppIcons.computer,
+              title: en ? 'Linux desktop' : 'Linux 桌面',
+              onTap: () => _open(const LinuxDesktopPage()),
+            ),
+            SettingsTile(
+              icon: AppIcons.plugin,
+              title: en ? 'Software' : '软件中心',
+              onTap: () => _open(const LinuxSoftwarePage()),
+            ),
+            SettingsTile(
+              icon: AppIcons.image,
+              title: en ? 'Graphics' : '图形设置',
+              onTap: () => _open(const LinuxGraphicsSettingsPage()),
+            ),
+            SettingsTile(
+              icon: AppIcons.document,
+              title: en ? 'Logs' : '日志',
+              onTap: () => _open(const LinuxLogsPage()),
+            ),
+            SettingsTile(
+              icon: AppIcons.systemAccess,
+              title: en ? 'Permissions' : '权限',
+              onTap: () => _open(const LinuxPermissionsPage()),
+            ),
+            SettingsTile(
+              icon: AppIcons.archive,
+              title: en ? 'Snapshots' : '快照',
+              onTap: () => _open(const LinuxSnapshotPage()),
+            ),
+          ],
+        ),
           _Section(
-            title: '执行命令',
+            title: en ? 'Run a command' : '执行命令',
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -321,7 +325,7 @@ class _LinuxWorkbenchPageState extends ConsumerState<LinuxWorkbenchPage> {
             ),
           ),
           _Section(
-            title: '设备能力与高级选项',
+            title: en ? 'Device capabilities and advanced options' : '设备能力与高级选项',
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -497,8 +501,7 @@ class _LinuxWorkbenchPageState extends ConsumerState<LinuxWorkbenchPage> {
               ],
             ),
           ),
-        ],
-      ),
+      ],
     );
   }
 }
@@ -509,16 +512,9 @@ class _Section extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 20),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(title, style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 8),
-        child,
-      ],
-    ),
+  Widget build(BuildContext context) => SettingsSection(
+    title: title,
+    children: [Padding(padding: const EdgeInsets.all(16), child: child)],
   );
 }
 

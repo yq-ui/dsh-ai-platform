@@ -65,6 +65,7 @@ import 'drawer/drawer_list.dart';
 import 'drawer/selection_bars.dart';
 import 'drawer/session_deletion.dart';
 import 'session_search_page.dart';
+import '../fish/fish_drawer_rows.dart';
 
 export '../../state/drawer_view_state.dart' show SessionDay, sessionDayOf;
 export 'drawer/drawer_destination.dart';
@@ -162,6 +163,9 @@ class SessionsDrawer extends ConsumerWidget {
     final companion = ref.watch(slimModeProvider.select((s) => s.shows(SlimFeature.companion)));
     final modes = ref.watch(slimModeProvider.select((s) => s.modes.length > 1));
     final top = <Widget>[
+      // 大肥鱼纸墨主题的功能分组;其他主题保留原有的会话列表头部。
+      if (!selecting && DshThemeStyle.of(context).pack?.id == ThemePack.dafeiyuId)
+        FishDrawerGroup(onClose: onClose, onOpen: onOpen),
       AnimatedSwitcher(
         duration: quick,
         child: selecting
