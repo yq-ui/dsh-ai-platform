@@ -2,34 +2,46 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 
-/// The supplied ink-wash artwork, cropped to illustration-only regions.
-/// Every label, button and value on this UI is a real Flutter widget.
+/// 参考图里裁下来的插画区域。所有文字、按钮、数值都是真实控件。
+/// 素材为无损 PNG，按显示尺寸解码，避免拉伸发虚。
 class FishArt extends StatelessWidget {
   const FishArt(this.name,{super.key,this.width,this.height,this.fit=BoxFit.cover,this.alignment=Alignment.center});
   final String name; final double? width,height; final BoxFit fit; final Alignment alignment;
   static const _assets = <String,String>{
-    'splash':'assets/ink/crops/splash.jpg',
-    'portrait':'assets/ink/crops/portrait.jpg',
-    'home':'assets/ink/crops/home_banner.jpg',
-    'mountains':'assets/ink/crops/home_banner.jpg',
-    'land':'assets/ink/crops/splash.jpg',
-    'profile':'assets/ink/crops/profile_banner.jpg',
-    'branch':'assets/ink/crops/branch.jpg',
-    'girl':'assets/ink/crops/workspace_girl.jpg',
-    'dock':'assets/ink/crops/splash.jpg',
-    'team':'assets/ink/crops/team_girl.jpg',
-    'friend1':'assets/ink/crops/friend1.jpg',
-    'friend2':'assets/ink/crops/friend2.jpg',
-    'friend3':'assets/ink/crops/friend3.jpg',
-    'friend4':'assets/ink/crops/friend4.jpg',
+    'splash':'assets/ink/crops/splash.png',
+    'portrait':'assets/ink/crops/portrait.png',
+    'home':'assets/ink/crops/home_banner.png',
+    'mountains':'assets/ink/crops/home_banner.png',
+    'land':'assets/ink/crops/splash.png',
+    'profile':'assets/ink/crops/profile_banner.png',
+    'branch':'assets/ink/crops/branch.png',
+    'girl':'assets/ink/crops/workspace_girl.png',
+    'dock':'assets/ink/crops/splash.png',
+    'team':'assets/ink/crops/team_girl.png',
+    'friend1':'assets/ink/crops/friend1.png',
+    'friend2':'assets/ink/crops/friend2.png',
+    'friend3':'assets/ink/crops/friend3.png',
+    'friend4':'assets/ink/crops/friend4.png',
   };
   @override Widget build(BuildContext context){
     final asset=_assets[name];
     if(asset==null) return SizedBox(width:width,height:height);
-    return Image.asset(asset,width:width,height:height,fit:fit,alignment:alignment,filterQuality:FilterQuality.high,gaplessPlayback:true,excludeFromSemantics:true,errorBuilder:(_,_,_)=>SizedBox(width:width,height:height));
+    final ratio=MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0;
+    return LayoutBuilder(builder:(context,box){
+      final w=width ?? (box.hasBoundedWidth ? box.maxWidth : null);
+      final h=height ?? (box.hasBoundedHeight ? box.maxHeight : null);
+      return Image.asset(
+        asset,
+        width:w,height:h,fit:fit,alignment:alignment,
+        filterQuality:FilterQuality.high,
+        gaplessPlayback:true,excludeFromSemantics:true,
+        cacheWidth:w==null?null:(w*ratio).round(),
+        cacheHeight:h==null?null:(h*ratio).round(),
+        errorBuilder:(_,_,_)=>SizedBox(width:w,height:h),
+      );
+    });
   }
 }
-
 /// Paper mist behind the app: a soft pink-white field and a low mountain wash.
 class FishBackdrop extends StatelessWidget {
   const FishBackdrop({super.key,required this.child,this.drawMountains=true});
