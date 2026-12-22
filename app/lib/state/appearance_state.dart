@@ -134,7 +134,7 @@ class AppearanceController extends Notifier<AppearanceSettings> {
     },
   );
 
-  /// 启用或退出主题包(传 null 回到常规玻璃主题)。
+  /// 启用或退出主题包(传 null 回到默认主题; mist 预设下即大肥鱼)。
   Future<void> selectThemePack(String? id) => _save(
     state.copyWith(themePackId: id, clearThemePack: id == null),
     (p) async {
