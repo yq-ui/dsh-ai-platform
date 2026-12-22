@@ -39,7 +39,15 @@
   - `Flutter 0`、`Flutter 9`、`Flutter page-0`：截至最后一次查询为 failure，需要继续拉取日志归类（详见 §3 更新）。
 - **最终结论（run 51082169324，completed/failure）**：24 个 job 中 7 个 success、16 个 failure、2 个 skipped（含聚合门禁 `CI OK` failure）。已确认通过的包括 `Android startup policy`、`Flutter analyze`、`Android JVM`、`Flutter visit-0`、`Flutter page-2` 等。
 - 失败 job 清单：`Generated files, tooling, SDK, web`、`Dart packages`、`Runtime, bridge and memory replay`、`Flutter 0`–`Flutter 9`（10 个分片）、`Flutter page-0`、`Flutter page-1`、`CI OK`。
-- 已知失败原因样本：`Flutter page-1` 的 6 项 companion 页面测试因额外 `session/projections` 请求失败；`Generated files, tooling, SDK, web` 的 share-worker stats tests 13 项失败。其余分片日志体积较大且网络限时下载超时，未完整取得错误细节，因此本报告只确认它们失败，不臆测原因。
+- 已知失败原因样本：
+  - `Flutter 0`：1834 passed / 41 failed / 5 skipped。失败集中在既有 golden（lineage、composer_mention_picker、run_info_golden、wiring、local_optional、seats_pages 等）与 `performance_golden_test` 4 项；后者在基线即因 `MissingPluginException`（`dev.fluttercommunity.plus/connectivity_status`、`dsh/runtime/events`）失败，不是像素差异。
+  - `Flutter 1`：1624 passed / 11 failed / 5 skipped。失败为 `model_selection_scope_test` 6 项、`provider_headers_backend_test` 1 项、`remote_golden_test` drawer_ssh 4 项。
+  - `Flutter 2`：1826 passed / 34 failed / 4 skipped。失败集中在 chat/plus/model/plugin/team/workspace 等既有 golden 与 `performance_ui_test` 2 项。
+  - `Flutter 7`：2217 passed / 10 failed / 32 skipped。失败为 `features_pages_test` all features 2 项与 `shell_golden_test` drawer/settings_appearance 8 项。
+  - `Flutter page-1`：6 项 companion 页面测试因额外 `session/projections` 请求失败。
+  - `Generated files, tooling, SDK, web`：share-worker stats tests 13 项失败。
+  - 其余分片（Flutter 3/4/5/6/8/9、page-0、Dart packages、Runtime 等）同样失败，但日志未逐项展开，本报告只确认失败状态。
+- 分支验证 run `51089807245`（commit `4b632a4`）与基线 run `51082169324` 的失败 job 集合完全一致（同为 16 个 failure、7 个 success、2 个 skipped），未新增失败 job；受影响的三组测试 `themes_plain_0`、`settings_widget_0`、`ui_config_widget_0` 在定向运行 `51095467630` 中 32 passed，仅剩 4 项既有 `performance_golden_test` MissingPluginException 失败。
 - 本地额外安全探测：`sdk/plugin-kit` 执行 `npm test -- --test-reporter=spec` exit 0，日志统计 147 tests（135 pass / 0 fail / 12 skip；skip 主要为未设 `DSH_PREFIX` 与未 `npm install` 的 TS 类型测试）。`app` 目录用 plain `/opt/dart-arm64/.../dart analyze` exit 3、364,633 issues，原因是缺 `.dart_tool/package_config.json` 与 Flutter SDK/test imports，不作为质量结论；有效的 Flutter analyze 以云端 run 成功为准。
 
 ## 3. 本地基线结论
@@ -77,4 +85,5 @@
 ## 6. 状态更新
 
 - 首次记录：2026-12-22 22:27 +08:00，CI run `51082169324` 进行中；本地基线命令均已执行并记录。
-- 后续回填：阶段 B 验证 run `51086521731`（分支 `refactor/dafeiyu-ui`，commit `8ecef36`）结果；CI 最终结论已回填至 §2。
+- 阶段 B 验证：run `51086521731`（8ecef36）因 `dafeiyu_brand.dart:151` 的 `use_null_aware_elements` lint 失败，已修复；run `51087271311`（bfc9bc5）`Flutter analyze` 通过但测试期望尚未更新；run `51089807245`（4b632a4）`Flutter analyze` 通过、失败 job 集合与基线完全一致；定向 run `51095467630`（786d30e）验证主题/外观测试 32 passed（4 项性能 golden 为基线 MissingPluginException）。
+- 性能页黄金图已由 goldens workflow 在 commit `0263cd8` 重新渲染并替换为 4 张大肥鱼主题图；因 `performance_golden_test` 在基线即因平台通道缺失失败，黄金图替换不改变其通过/失败状态。
