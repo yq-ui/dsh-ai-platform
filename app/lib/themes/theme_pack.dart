@@ -2445,11 +2445,12 @@ class ThemePack {
     ),
   );
 
-  /// Default ice-blue ink-wash theme used when the person has not picked a pack.
+  /// Optional ice-blue ink-wash theme; Dafeiyu is the default since its pack
+  /// was added.
   static const glacierInkId = 'glacier-ink';
 
-  /// 冰雾水墨: the app's default reading room. Pale blue watercolour paper,
-  /// porcelain glass, cobalt accents and a serif headline voice.
+  /// 冰雾水墨: pale blue watercolour paper, porcelain glass, cobalt accents
+  /// and a serif headline voice.
   static const glacierInk = ThemePack(
     id: glacierInkId,
     name: '冰雾水墨',

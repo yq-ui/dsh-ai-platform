@@ -2,7 +2,7 @@
 
 - 分支：`refactor/dafeiyu-ui`（基于 `4a916e0`，`main` 未合并、未建 PR）
 - 远端分支：<https://github.com/yq-ui/dsh-ai-platform/tree/refactor/dafeiyu-ui>
-- 当前远端头：`dbbfd44`（后续如有文档提交，以 `git log -1` 为准）
+- 当前远端头：`ed0a257`（之后仅有注释/文档提交时，以 `git log -1` 为准）
 - 交付方式：代码在隔离分支，等待人工审阅后合并；`main` 与正式发布流程未改动。
 
 ## 1. 已完成内容
@@ -54,7 +54,8 @@
 | 本地 Dart 语法解析（format --output=none） | 改动文件 | exit 0（仅语法/格式检查，不是 Flutter 构建） |
 | 本地文档卫生 | `python3 tooling/check_docs_hygiene.py` | OK, exit 0 |
 | 云端 Flutter analyze | run `51099236045`（commit `9596847`） | success |
-| 云端全量 CI | run `51089807245`（commit `4b632a4`） | 16 failure / 7 success / 2 skipped，与基线 `51082169324` 失败 job 集合完全一致；无新增失败 job |
+| 云端全量 CI | run `51099236045`（commit `9596847`） | 16 failure / 7 success / 2 skipped，失败 job 集合与基线 `51082169324` 完全一致；无新增失败 job |
+| 云端全量 CI（上一提交） | run `51089807245`（commit `4b632a4`） | 同样 16 failure / 7 success / 2 skipped，与基线一致 |
 | 主题/外观定向测试 | run `51095467630`（commit `786d30e`） | 32 passed，4 failed（仅 `performance_golden_test` 基线 MissingPluginException） |
 | 品牌组件定向测试 | run `51100831099`（commit `7ebbb05`） | success（`test/ui/dafeiyu_brand_test.dart` 2 项通过） |
 | 云端 APK 构建 | run `51095650364`（commit `786d30e`，runtime=true） | 运行中/待回填 |
