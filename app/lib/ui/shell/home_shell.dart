@@ -40,13 +40,15 @@ import '../remote/remote_screen.dart';
 import '../safe_mode/safe_mode_notice_listener.dart';
 import '../session/session_detail_page.dart';
 import '../settings/search/settings_search_page.dart';
-import '../settings/settings_screen.dart';
 import '../share_code/share_code_host.dart';
 import '../tavern/tavern_intake.dart';
 import '../star/star_prompt_host.dart';
 import '../theme/theme.dart';
-import '../theme/app_icons.dart';
-import '../team_os/team_space_page.dart';
+import '../fish/fish_home.dart';
+import '../fish/fish_kit.dart';
+import '../fish/fish_profile.dart';
+import '../fish/fish_settings.dart';
+import '../fish/fish_workspace.dart';
 import '../../custom_build.dart';
 import '../../linux/linux_state.dart';
 import '../update/update_launch_check.dart';
@@ -77,7 +79,7 @@ import 'system_entry_host.dart';
 /// of its own. Each panel keeps the finger that moved it: neither becomes the
 /// other mid-gesture, and open, one covers the chat and the other's swipe.
 class HomeShell extends ConsumerStatefulWidget {
-  const HomeShell({super.key, this.chatBuilder, this.initiallyOpen = false});
+  const HomeShell({super.key, this.chatBuilder, this.initiallyOpen = false, this.initialTab});
 
   /// Replaces [ChatScreen] (widget tests use a stand-in).
   @visibleForTesting
@@ -86,6 +88,9 @@ class HomeShell extends ConsumerStatefulWidget {
   /// Starts with the drawer fully open (goldens).
   @visibleForTesting
   final bool initiallyOpen;
+
+  @visibleForTesting
+  final int? initialTab;
 
   @override
   ConsumerState<HomeShell> createState() => _HomeShellState();
@@ -98,7 +103,6 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
 
   /// Built on first visit, then kept mounted with the chat so switching back
   /// and forth never drops an in-flight team task.
-  bool _teamVisited = false;
 
   late final AnimationController _drawer = AnimationController(
     vsync: this,
@@ -124,6 +128,7 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
   @override
   void initState() {
     super.initState();
+    _space = widget.initialTab ?? (widget.chatBuilder != null ? 1 : 0);
     _drawer.addListener(() => _drawerOpen.value = _drawer.value > 0);
     _quickPanel.addListener(() => _quickPanelOpen.value = _quickPanel.value > 0);
     _petSettings = ref.read(petOverlayChannelProvider).settingsRequests.listen((_) {
@@ -256,7 +261,7 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
       DrawerDestination.remote => const RemoteScreen(),
       DrawerDestination.plugins => const PluginsScreen(),
       DrawerDestination.engine => const EngineScreen(),
-      DrawerDestination.settings => const SettingsScreen(),
+      DrawerDestination.settings => const FishSettingsPage(),
       DrawerDestination.settingsSearch => const SettingsSearchPage(),
       DrawerDestination.features => const AllFeaturesPage(),
     };
@@ -310,6 +315,13 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
   @override
   Widget build(BuildContext context) {
     final width = _drawerWidth(context);
+    ref.listen<int>(fishTabProvider, (previous, next) {
+      if (!mounted || next == _space) return;
+      FocusManager.instance.primaryFocus?.unfocus();
+      _closeDrawer();
+      _closeQuickPanel();
+      setState(() => _space = next);
+    });
     final sessionId = ref.watch(currentSessionProvider);
     final prefs = ref.watch(layoutPrefsProvider);
     // Multi-select in a list on screen (the open drawer, or the sidebar):
@@ -337,15 +349,19 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
     // The bar sits in Scaffold.bottomNavigationBar; hiding it while the IME is
     // up avoids reserving an extra strip above the chat composer.
     final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 120;
+    // 平板与折叠屏展开时保留原来的侧栏/详情双栏,底栏只在手机宽度出现。
+    final bottomBar = !keyboardOpen && layout.windowClass == WindowClass.compact;
     final spaces = IndexedStack(
       index: _space,
       children: [
+        FishHome(onOpenDrawer: _openDrawer),
         RawGestureDetector(
           behavior: HitTestBehavior.translucent,
           gestures: {if (!sidebar) ..._drawerGestures, if (quickPanelOn) ..._quickPanelGestures},
           child: chat,
         ),
-        _teamVisited ? const TeamSpacePage() : const SizedBox.shrink(),
+        FishWorkspace(onChat: () => ref.read(fishTabProvider.notifier).go(1)),
+        const FishProfile(embedded:true),
       ],
     );
     // The floating pet outside the app hears every pet state.
@@ -382,25 +398,13 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
                   backgroundColor: Colors.transparent,
                   // The chat screen handles the keyboard itself.
                   resizeToAvoidBottomInset: false,
-                  bottomNavigationBar: keyboardOpen ? null : ListenableBuilder(
+                  bottomNavigationBar: !bottomBar ? null : ListenableBuilder(
                     listenable: openSignals,
                     builder: (context, child) => IgnorePointer(
                       ignoring: _drawerOpen.value || _quickPanelOpen.value,
                       child: Opacity(opacity: _drawerOpen.value || _quickPanelOpen.value ? 0 : 1, child: child),
                     ),
-                    child: _SpaceNavigation(
-                      index: _space,
-                      onChanged: (index) {
-                        if (index == _space) return;
-                        FocusManager.instance.primaryFocus?.unfocus();
-                        _closeDrawer();
-                        _closeQuickPanel();
-                        setState(() {
-                          _space = index;
-                          if (index == 1) _teamVisited = true;
-                        });
-                      },
-                    ),
+                    child: FishBottomBar(selected: _space),
                   ),
                   body: Stack(
                     fit: StackFit.expand,
@@ -521,113 +525,6 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
                   ),
                 ),
               ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SpaceNavigation extends StatelessWidget {
-  const _SpaceNavigation({required this.index, required this.onChanged});
-
-  final int index;
-  final ValueChanged<int> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: scheme.surface.withValues(alpha: 0.9),
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.6)),
-            boxShadow: [
-              BoxShadow(color: scheme.shadow.withValues(alpha: 0.12), blurRadius: 18, offset: const Offset(0, 6)),
-            ],
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(4),
-            child: Row(
-              children: [
-                Expanded(
-                  child: _SpaceTab(
-                    key: const ValueKey('space-chat'),
-                    icon: AppIcons.chat,
-                    label: '聊天',
-                    selected: index == 0,
-                    onTap: () => onChanged(0),
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Expanded(
-                  child: _SpaceTab(
-                    key: const ValueKey('space-team'),
-                    icon: AppIcons.team,
-                    label: 'Agent Team',
-                    selected: index == 1,
-                    onTap: () => onChanged(1),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SpaceTab extends StatelessWidget {
-  const _SpaceTab({super.key, required this.icon, required this.label, required this.selected, required this.onTap});
-
-  final IconData icon;
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final theme = Theme.of(context);
-    return Semantics(
-      button: true,
-      selected: selected,
-      label: label,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(18),
-          onTap: onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            height: 44,
-            decoration: BoxDecoration(
-              color: selected ? scheme.primaryContainer : Colors.transparent,
-              borderRadius: BorderRadius.circular(18),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(icon, size: 19, color: selected ? scheme.primary : scheme.onSurfaceVariant),
-                const SizedBox(width: 7),
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelLarge?.copyWith(
-                      color: selected ? scheme.primary : scheme.onSurfaceVariant,
-                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    ),
-                  ),
-                ),
-              ],
             ),
           ),
         ),
