@@ -36,6 +36,7 @@ KEEP_BUNDLES = {
     "dsh-prompt-switcher",
     "dsh-rea",
     "dsh-stack",
+    "local-relay-protocol",
     "local-auto-compact",
     "local-dsh-apk",
     "local-dshcard",
@@ -60,7 +61,6 @@ KEEP_NATIVE_PLUGINS = {
 # 写进 manifest.removed 让 bundled-content.mjs 在启动时清掉并删除软链。
 REMOVED_LOCAL_PLUGINS = {
     "local-thinking-mode",
-    "local-relay-protocol",
     "local-long-memory",
     "local-model-policy",
 }

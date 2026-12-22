@@ -278,7 +278,6 @@ const REMOVED_PLUGINS = new Set([
   'ds-bot',
   'dsh-ops',
   'local-thinking-mode',
-  'local-relay-protocol',
   'local-long-memory',
   'local-model-policy',
 ]);

@@ -50,7 +50,23 @@ bool relayProtocolMismatch(String message) {
     return true;
   }
   if (RegExp(r'wire_api', caseSensitive: false).hasMatch(message)) return true;
-  return RegExp(r'(responses|chat completions) (api|interface) (is )?required', caseSensitive: false).hasMatch(message);
+  if (RegExp(r'(responses|chat completions) (api|interface) (is )?required', caseSensitive: false).hasMatch(message)) {
+    return true;
+  }
+  if (RegExp(r'只支持|仅支持|不支持|请使用', caseSensitive: false).hasMatch(message) &&
+      RegExp(r'responses|chat completions|anthropic|messages|gemini|接口|协议|端点', caseSensitive: false).hasMatch(message)) {
+    return true;
+  }
+  if (RegExp(r'(endpoint|path|route|url|api)\s+(is\s+)?(not found|not supported|unsupported|does not exist|invalid)',
+          caseSensitive: false)
+      .hasMatch(message)) {
+    return true;
+  }
+  if (RegExp(r'method not allowed|not implemented|no route|invalid url|unknown endpoint', caseSensitive: false)
+      .hasMatch(message)) {
+    return true;
+  }
+  return RegExp(r'\b404\b.*(not found|page not found)', caseSensitive: false).hasMatch(message);
 }
 
 String protocolLabel(ProviderApi api) => switch (api) {
