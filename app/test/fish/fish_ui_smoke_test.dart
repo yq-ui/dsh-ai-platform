@@ -6,7 +6,7 @@ import 'package:dsh_app/runtime/runtime_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/workspaces_state.dart';
 import 'package:dsh_app/ui/common/fish_paper.dart';
-import 'package:dsh_app/ui/fish/fish_drawer.dart';
+import 'package:dsh_app/ui/fish/fish_drawer_rows.dart';
 import 'package:dsh_app/ui/fish/fish_mind_map.dart';
 import 'package:dsh_app/ui/fish/fish_profile.dart';
 import 'package:dsh_app/ui/fish/fish_settings.dart';
@@ -96,7 +96,10 @@ void main() {
   });
   testWidgets('fish drawer renders', (tester) async {
     await tester.runAsync(loadGoldenFonts); usePhoneSurface(tester);
-    await _pump(tester, Scaffold(body: SafeArea(child: Row(children:[SizedBox(width:330,child:FishDrawer(onClose:() {}))]))));
+    await _pump(tester, Scaffold(body: SafeArea(child: Row(children:[SizedBox(width:330,child:FishDrawerGroup(onClose:() {}, onOpen:(_) {}))]))));
+    expect(find.text('功能'), findsOneWidget);
+    await tester.tap(find.text('功能'));
+    await tester.pump(); await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('插件中心'), findsOneWidget);
     await _shot(tester, 'drawer');
   });
