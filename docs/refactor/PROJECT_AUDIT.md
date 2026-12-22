@@ -10,7 +10,7 @@
 
 1. 目标的 Android UI 不是 Kotlin/Compose，而是 `app/lib/` 下的 **Flutter + Riverpod** 共享界面；Kotlin 位于 `app/android/app/src/main/kotlin/`，承担 Flutter 引擎宿主、平台通道、后台服务、权限与系统能力。
 2. 当前 UI 规模：`app/lib/ui/` 868 个 Dart 文件，`app/lib/state/` 185 个 Dart 文件；`app/lib/` 合计 1479 个 Dart 与 188 个 ARB 文件；`app/test/` 有 1728 个 Dart 测试文件及 1072 个 PNG 基准图。全量逐页重写风险极高，应采用「主题包 + 公共组件 + 关键页面改造」的渐进式全局统一。
-3. 应用已有完整的主题包基础设施：`app/lib/themes/theme_pack.dart` 内置 6 套主题包（纸墨、竹韵青瓷、极夜终端、落樱手账、琥珀咖啡馆、冰雾水墨），`app/lib/ui/theme/theme_style.dart` 将声明式 ThemePack 投影为 `ThemeData`、`DshColors`、`DshSurfaces` 与组件样式。默认 `themePackId == null` 时使用「雾蓝玻璃」主题，与本次品牌方向冲突。
+3. 应用已有完整的主题包基础设施：`app/lib/themes/theme_pack.dart` 基线内置 6 套主题包（纸墨、竹韵青瓷、极夜终端、落樱手账、琥珀咖啡馆、冰雾水墨），`app/lib/ui/theme/theme_style.dart` 将声明式 ThemePack 投影为 `ThemeData`、`DshColors`、`DshSurfaces` 与组件样式。未显式选择主题包且仍使用默认 `mist` 预设时，`app/lib/state/appearance_state.dart:251-259` 会解析为「冰雾水墨」（glass 表面 + 蓝色水墨 + 大圆角），与本次品牌方向冲突。
 4. 品牌方向（纸白、墨灰、淡雾灰、少量靛蓝/淡青蓝、极简原生 Android、淡彩水墨、蓝发蓝瞳鲸鱼帽少女 IP）可通过新增内置主题包 `dafeiyu` 并设为新默认实现全局换肤，同时保留旧主题包与用户自定义主题包导入能力。
 5. 仓库已具备可用 IP 素材：`app/assets/pets/whale-girl/`（蓝发蓝瞳、鲸鱼帽、白色绒毛、蓝白围巾的像素精灵表）与 `app/lib/ui/theme/whale_girl_sprite.dart` 裁切组件。角色应以小尺寸头像/空状态主视觉出现，不做全屏占位。
 6. 原生权限面很大（Manifest 484 行，含悬浮窗、无障碍、Shizuku、媒体投射、全文件访问、安装 APK、写安全设置等）。本次 UI 重构不得删除或弱化这些能力，必须保持现有权限申请与安全门流程。
@@ -74,7 +74,8 @@ app/lib/main.dart
   - `paper` 纸墨书卷：`ThemeSurfacePreset.paper`、宣纸/朱砂、宋体长文、圆角收敛；
   - `bamboo-celadon` 竹韵青瓷、`terminal-noir` 极夜终端、`sakura-card` 落樱手账、`amber-cafe` 琥珀咖啡馆；
   - `glacier-ink` 冰雾水墨：冰蓝渐变、`ThemeSurfacePreset.glass`、`ThemeBackdropPattern.waves`、大圆角、玻璃输入条与标题衬线。
-- 默认外观（`app/lib/state/appearance_state.dart:27-46`）：`AppearanceSettings.presetId = "mist"`，`themePackId = null`，即默认进入常规「雾蓝玻璃」主题（`app/lib/ui/theme/app_theme.dart:112-119`）。
+- 默认外观（`app/lib/state/appearance_state.dart:27-46`）：`AppearanceSettings.presetId = "mist"`，`themePackId = null`；`activeThemePackProvider`（`:251-259`）在未选其他主题/配色时返回 `ThemePack.glacierInk`（冰雾水墨），因此实际默认是玻璃+冰蓝水墨，而不是无主题的常规雾蓝玻璃。
+- UI 规模细节：`app/lib/ui` 共 48 个一级功能域、868 个 Dart 文件，其中文件名匹配 `*page.dart`/`*screen.dart` 的 164 个（文件名计数，不等于可达路由数）；`chat` 180 文件、`tavern` 67、`settings` 52、`plugins` 64、`phone` 29、`companion` 26、`features` 21、`linux` 7、`bots` 28。
 - `ThemePack` 支持的颜色/表面/排版/形状/组件/空状态字段足以表达「宣纸底 + 墨字 + 淡青蓝强调 + 平面卡片 + 克制圆角」；无需修改 `ThemeData` 生成逻辑即可换肤。
 
 ### 4.2 页族与视觉风险
@@ -90,6 +91,8 @@ app/lib/main.dart
 - Android 宿主入口：`MainActivity.kt` 通过 `DshFlutterEngine.getOrCreate(context)` 复用单例引擎；`shouldDestroyEngineWithHost() = false`，保证滑掉界面后 Dart 订阅仍可运行。
 - `DshFlutterEngine.kt` 及各插件注册大量 `dsh/*` MethodChannel/EventChannel；全仓 Dart 侧共命中 112 个通道名字面量（含测试专用通道，生产通道需以 Kotlin 注册为准）。
 - 关键原生能力：运行时启动/升级（`runtime/`）、手机操控（`phone/`，无障碍/Shizuku/ADB/媒体投射）、桌面宠物（`pet/`）、语音通话（`speech/`）、通知（`notify/`）、桌面组件（`companion/Widget`）、文件 Provider、APK 更新（`update/`）、Linux 工作台（`linux/`）。
+- 运行时细节（源码确认）：`RuntimeInstaller` 将随 APK 捆绑的 rootfs 解到 app 私有 `filesDir/runtime/rootfs`，staging 后替换，升级保留用户 Linux home/包数据库；`RuntimeController` 持有单例 worker、进程、端口、token，日志写 `filesDir/runtime/logs/dsh.log`，LKG 在 `filesDir/runtime/lkg/lkg.json`，其余状态在 Android SharedPreferences。`DshProcess` 解析子进程输出的 token URL 并探测 loopback socket 后才通知 ready；Dart `connection_state.dart` 仅在 running 且有 URL/token 时连接。
+- 双 UI 边界（UI 代理确认）：`ModeHome` 有 `native`（Flutter `HomeShell`）与 `web`（官方 DSH Web WebView）两个 home；WebView 不共享 Flutter widget/theme，本次主题包只影响 Flutter 原生 UI。插件面板还有 `NativePluginPanels` 等多种 placement（native/Cordis/Web/Island），不能把所有插件面板视为同一种布局。
 
 ## 6. 业务能力概览
 

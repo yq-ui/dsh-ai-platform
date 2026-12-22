@@ -8,7 +8,7 @@
 | 存储 | 位置/实现 | 典型内容 | 源码入口 | 备注 |
 |---|---|---|---|---|
 | SharedPreferences | `shared_preferences`；Dart 侧 99 个文件引用 | 外观（`appearance.accent_source`、`appearance.preset`、`appearance.custom_color`、`appearance.theme_pack`、`appearance.notify_color`）、界面/密度/字体/主题模式、引导进度、终端字号 `terminal.fontSize`、终端 shell `terminal.shell`、各设置开关、草稿/最近状态等 | `app/lib/state/appearance_state.dart`、`settings_state.dart`、`terminal_state.dart`、`onboarding_state.dart` 等 | key 为兼容契约；新增 key 必须命名空间清晰、带默认值、不可与旧 key 冲突 |
-| 安全存储 | `flutter_secure_storage`（7 个文件引用），平台通道 `dsh/secrets`（OHOS 专有） | API Key、账号凭据、远程连接密钥/令牌、插件敏感配置等 | `state/provider_keys.dart`、`secrets/`、`state/account_state.dart`、插件配置模块 | 不写入 SharedPreferences、不接受 UI 明文回显；分享/诊断前脱敏 |
+| 安全存储 | `flutter_secure_storage`（7 个文件引用），平台通道 `dsh/secrets`（OHOS 专有） | API Key、账号凭据、远程连接密钥/令牌、插件敏感配置等 | `state/provider_keys.dart`、`secrets/`、`state/account_state.dart`、插件配置模块 | 不写入 SharedPreferences、不接受 UI 明文回显；分享/诊断前脱敏。注意：连接建立/变更时本机 API key 会经 `setProviderKey` 同步给 DSH Host（`connection_state.dart:128-167`），即“移动端安全存储”和“引擎持有/消费 key”是两段数据路径，不能假设 key 永不进入 rootfs |
 | SQLite | `sqlite3`（3 个文件、4 处 open） | 伙伴记忆 `memory.sqlite`、通知频率 `notice-rate.sqlite`、门廊社交存储 `social_store.dart` | `app/lib/companion/companion_memory.dart`、`companion_notice_rate.dart`、`companion/social/social_store.dart` | schema/DAO 语义不可改；Flutter 进程使用捆绑 SQLite，原生提醒进程使用 Android SQLite（Manifest 注释） |
 | 应用支持目录文件 | `path_provider` / `LocalPaths` | 用户主题包、字体、宠物包、图片/缓存、快照、日志、会话备份、工作区缓存 | `app/lib/runtime/local_paths.dart`、`themes/theme_library.dart`、`workshop/`、`remote/session_backup/backup_store.dart` | 目录布局由 `LocalPaths` 统一；不要自行拼接宿主路径 |
 | Linux/rootfs 数据 | 应用私有 `files/linux/`、根文件系统内 `/root` | Debian 13 rootfs、Linux 会话、日志、快照、配置、用户工作区 | `app/lib/linux/linux_state.dart`、`app/android/.../linux/` | 用户 `/root` 在引擎升级时保留；不得清空 |
@@ -65,7 +65,10 @@ Dart 源码中直接出现的 MethodChannel/EventChannel 名字字面量共 112 
 
 ## 4. Android 宿主与后台组件
 
-- **MainActivity**：FlutterActivity；单例引擎缓存（`DshFlutterEngine.getOrCreate`），滑掉任务不销毁引擎；`shouldDestroyEngineWithHost() = false`；`onCreate` 触发 `LaunchStart` 和 `LaunchScreen`。
+- **MainActivity**：FlutterActivity；单例引擎缓存（`DshFlutterEngine.getOrCreate`，id=`dsh-main`），滑掉任务不销毁引擎；`shouldDestroyEngineWithHost() = false`；`onCreate` 触发 `LaunchStart` 和 `LaunchScreen`。
+- **本机运行时数据**：`RuntimeInstaller` 解包到 app 私有 `filesDir/runtime/rootfs`（staging 后替换，保留用户 Linux home/包数据库）；`RuntimeController` 日志 `filesDir/runtime/logs/dsh.log`、LKG `filesDir/runtime/lkg/lkg.json`，其余恢复偏好（safe mode/failure/service recovery）在 Android SharedPreferences。`DshProcess` 从子进程输出解析 token URL，探测 loopback socket 后才通知 ready；Dart `connection_state.dart:87-145` 在 running 且 URL/token 就绪后才连接，Mux ready 等待 20s。
+- **主机与凭据**：SSH 主机配置在 SharedPreferences `remote_ssh_hosts`（`hosts_state.dart:90-116`）；host secrets 走 `SecretStore`，注释标明 Android 侧为 Keystore-backed；SSH host-key 必须在 UI 先确认，未知 key 连接时 fail closed。
+- **进程边界**：DSH runtime 是 app 私有 rootfs 中启动的子进程，未在 Manifest 声明独立 Android process；`:companion_reminder` 是独立 Android 进程（提醒 receiver/job），单独打开既有 companion SQLite，而 Flutter 进程使用 bundled SQLite（Manifest:398-414）。
 - **DshFlutterEngine**：注册所有平台插件、共享引擎。
 - **前台服务**：`runtime.DshService`（本机引擎保活，specialUse|location）、`remote.RemoteBackgroundService`（远程连接保活，specialUse|location）、`pet.PetOverlayService`（悬浮桌宠，specialUse）、`speech.VoiceCallService`（后台通话，microphone）、`companion.CompanionAlwaysOnService`（伙伴常驻，specialUse）、`phone.CompanionScreenProjectionService`（媒体投射）。
 - **无障碍/手机操控**：`phone.a11y.PhoneA11yService`（BIND_ACCESSIBILITY_SERVICE）、`phone.a11y.A11yKeeper`、`phone.background.PrivilegedKeepJob`、`phone.background.BackgroundProbeActivity`（INJECT_EVENTS 保护）、`phone.selfcheck.PhoneSelfCheckTargetActivity`。

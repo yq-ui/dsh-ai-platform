@@ -1,6 +1,6 @@
 # 导航地图（Navigation Map）
 
-- 适用基线：`4a916e0`。导航为 Flutter 分布式 `Navigator.push` + 少数集中索引表，**没有全局 go_router 路由表**。
+- 适用基线：`4a916e0`。导航为 Flutter 分布式 `Navigator.push` + 少数集中索引表，**没有全局 go_router 路由表**。`app/lib/ui` 共 48 个一级功能域、868 个 Dart 文件，其中 `*page.dart`/`*screen.dart` 文件 164 个（文件名计数，不是可达路由数）。
 - 关键集中表：`app/lib/links/page_links.dart`（深链白名单）、`app/lib/ui/settings/index/spots.dart`（49 个设置页与行索引）、`app/lib/ui/features/feature_catalog.dart`（全部功能目录）、`app/lib/ui/settings/index/settings_pages.dart`（设置页 builder 映射）。
 
 ## 1. 启动导航链
@@ -31,7 +31,7 @@ main.dart
 
 ### 2.1 ModeHome 与三模式
 
-- `app/lib/ui/web/mode_home.dart`：读取 `uiModeProvider`，在 `native` 与 `web` 两种界面间 `AnimatedSwitcher` 保留同一会话；`ModeLaunch` 负责启动时进入 `伙伴`/`酒馆`。
+- `app/lib/ui/web/mode_home.dart`：读取 `uiModeProvider`，在 `native`（Flutter `HomeShell`）与 `web`（官方 DSH Web 的 WebView，`WebViewPage`/`WebViewController`）间 `AnimatedSwitcher`，以当前 host/session 做交接；`ModeLaunch` 负责启动时进入 `伙伴`/`酒馆`。WebView 不复用 Flutter widget/theme，样式自成一套。
 - `app/lib/ui/modes/mode_switch.dart`：`appModePage` 仅映射 `companion`、`tavern`；`work` 是 home 本身。`openAppMode()` 先 `popUntil(isFirst)` 回到工作首页，再以 `DistortionWaveRoute` 打开伙伴或酒馆。返回总是回到工作首页。
 - 模式入口：抽屉中的「模式」sheet（`showModeSheet`），同一 sheet 里还有「网页界面」切换行。
 - 路由名：`mode:<work|companion|tavern>`（`_modeRoutePrefix`）。
@@ -99,7 +99,7 @@ main.dart
 
 - 二级页面：`AppPage` + `AppPageTransitionsBuilder`；减少动画时 `instant`；fluid 档使用 `AppInkGlow`。
 - 底部/底部弹出：`showAppSheet`（`ui/common/app_sheet.dart`）与 `AppSheet` 组件；标题栏统一 `SheetTitleBar`；模式/主机/设置选择 sheet 共用。
-- 图片/媒体预览、插件详情、分享卡片等使用独立 page/sheet/overlay；重构时只改视觉，不改触发路径。
+- 图片/媒体预览、插件详情、分享卡片等使用独立 page/sheet/overlay；重构时只改视觉，不改触发路径。插件面板有多种 placement：`NativePluginPanels` 按 surface 开关与 `pluginPage` 筛选并构建 Flutter `NativePanelView`，Cordis 页面可把插件自己的面板带入 DSH Web，另有 islands WebView 沙箱；不可把它们当成统一布局。
 - 启动覆盖层：`ui/launch/launch_overlay.dart` 与原生 LaunchTheme 协作；首帧语言、启动图、边缘到边。
 
 ## 5. 自适应与可访问性

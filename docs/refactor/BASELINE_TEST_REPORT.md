@@ -37,7 +37,10 @@
   - `Generated files, tooling, SDK, web`：exit 1。`services/share-worker` 的 `npm test` 中 `test/stats-script.test.ts` 13 个测试失败（76 passed / 1 failed file / 2 skipped；1060 tests passed / 13 failed / 7 skipped）。失败断言包括 `stats.sh` 期望 `downloads: HTTP 400/403/404/422/503: ...` 实际为空、以及 `github-downloads.sh` 退出码 1。属于基线已有失败，不动 `services/share-worker`。
   - `Flutter page-1`：exit 1，`25 tests passed, 6 failed, 20 skipped`。失败位于 `app/test/companion/companion_page_test.dart` 的 “J actual Page binds four ordered receipts and output before durable acceptance” 系列（leave-during-fourth-input / cancel-during-fourth-input / leave-after-acceptance）；期望无额外请求时实际出现 `POST /api/session/projections`（companion-host-session）。属于基线已有测试失败，与主题/UI 重构无关，但后续全量 Flutter 测试中会持续出现。
   - `Flutter 0`、`Flutter 9`、`Flutter page-0`：截至最后一次查询为 failure，需要继续拉取日志归类（详见 §3 更新）。
-- 尚未完成：`Dart packages`、`Runtime, bridge and memory replay`、`Android JVM`、`Flutter 1..8` 及部分 page/visit 分片。最终状态在本文件末尾“状态更新”记录。
+- **最终结论（run 51082169324，completed/failure）**：24 个 job 中 7 个 success、16 个 failure、2 个 skipped（含聚合门禁 `CI OK` failure）。已确认通过的包括 `Android startup policy`、`Flutter analyze`、`Android JVM`、`Flutter visit-0`、`Flutter page-2` 等。
+- 失败 job 清单：`Generated files, tooling, SDK, web`、`Dart packages`、`Runtime, bridge and memory replay`、`Flutter 0`–`Flutter 9`（10 个分片）、`Flutter page-0`、`Flutter page-1`、`CI OK`。
+- 已知失败原因样本：`Flutter page-1` 的 6 项 companion 页面测试因额外 `session/projections` 请求失败；`Generated files, tooling, SDK, web` 的 share-worker stats tests 13 项失败。其余分片日志体积较大且网络限时下载超时，未完整取得错误细节，因此本报告只确认它们失败，不臆测原因。
+- 本地额外安全探测：`sdk/plugin-kit` 执行 `npm test -- --test-reporter=spec` exit 0，日志统计 147 tests（135 pass / 0 fail / 12 skip；skip 主要为未设 `DSH_PREFIX` 与未 `npm install` 的 TS 类型测试）。`app` 目录用 plain `/opt/dart-arm64/.../dart analyze` exit 3、364,633 issues，原因是缺 `.dart_tool/package_config.json` 与 Flutter SDK/test imports，不作为质量结论；有效的 Flutter analyze 以云端 run 成功为准。
 
 ## 3. 本地基线结论
 
@@ -74,4 +77,4 @@
 ## 6. 状态更新
 
 - 首次记录：2026-12-22 22:27 +08:00，CI run `51082169324` 进行中；本地基线命令均已执行并记录。
-- 后续回填：CI 最终结论、各失败分片摘要与阶段 B 后新 run 结果。
+- 后续回填：阶段 B 验证 run `51086521731`（分支 `refactor/dafeiyu-ui`，commit `8ecef36`）结果；CI 最终结论已回填至 §2。

@@ -148,7 +148,7 @@ class DafeiyuProfileCard extends StatelessWidget {
               ],
             ),
           ),
-          if (trailing != null) trailing!,
+          ?trailing,
         ],
       ),
     );
