@@ -510,7 +510,7 @@ void main() {
     );
   });
 
-  test('all 5 built-in presets build cleanly in light and dark mode with readable contrast', () {
+  test('all built-in presets build cleanly in light and dark mode with readable contrast', () {
     for (final pack in ThemePack.builtIns) {
       final accent = AppAccent.fromThemePack(pack);
       for (final dark in [false, true]) {
