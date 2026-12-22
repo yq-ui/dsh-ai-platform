@@ -18,10 +18,12 @@ import '../../state/plugins_state.dart';
 import '../common/app_dialog.dart';
 import '../common/ask_ai.dart';
 import '../common/brief_notice.dart';
+import '../common/dafeiyu_brand.dart';
 import '../common/segmented_pill.dart';
 import '../features/feature_kit.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
+import '../theme/theme.dart';
 import 'installed_tab.dart';
 import 'market_disclaimer.dart';
 import 'market_tab.dart';
@@ -233,6 +235,13 @@ class _PluginsScreenState extends ConsumerState<PluginsScreen> {
         ),
       ],
       slivers: [
+        if (DshThemeStyle.of(context).pack?.id == ThemePack.dafeiyuId)
+          const SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
+              child: DafeiyuBanner(),
+            ),
+          ),
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),

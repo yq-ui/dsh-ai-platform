@@ -9,12 +9,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/l10n.dart';
 import '../../state/connection_state.dart';
 import '../../state/workspaces_state.dart';
+import '../common/dafeiyu_brand.dart';
 import '../common/feature_tile.dart';
 import '../common/list_page_row.dart';
 import '../features/feature_kit.dart';
 import '../features/feature_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
+import '../theme/theme.dart';
 import 'workspace_actions.dart';
 import 'workspace_format.dart';
 
@@ -28,6 +30,7 @@ class WorkspacesPage extends ConsumerWidget {
     final sections = ref.watch(workspaceSectionsProvider);
     final counts = ref.watch(workspaceCountsProvider);
     final local = ref.watch(activeConnectionProvider.select((c) => c.value?.isLocal ?? true));
+    final dafeiyu = DshThemeStyle.of(context).pack?.id == ThemePack.dafeiyuId;
 
     void add() => addWorkspace(context);
 
@@ -97,7 +100,14 @@ class WorkspacesPage extends ConsumerWidget {
         if (state.ready && state.workspaces.isNotEmpty)
           GlassIconButton(icon: AppIcons.add, tooltip: l10n.remoteWorkspaceAdd, onPressed: add),
       ],
-      children: body,
+      children: [
+        if (dafeiyu)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: DafeiyuBanner(),
+          ),
+        ...body,
+      ],
     );
   }
 }

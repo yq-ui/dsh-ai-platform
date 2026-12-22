@@ -13,6 +13,7 @@ import '../../l10n/l10n.dart';
 import '../../state/bots_state.dart';
 import '../../state/sessions_state.dart';
 import '../common/app_sheet.dart' show groupTitleStyle;
+import '../common/dafeiyu_brand.dart';
 import '../common/feature_tile.dart';
 import '../common/list_page_row.dart';
 import '../common/overview_card.dart';
@@ -55,6 +56,7 @@ class AllFeaturesPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
+    final dafeiyu = DshThemeStyle.of(context).pack?.id == ThemePack.dafeiyuId;
     final sessionId = ref.watch(currentSessionProvider);
     final title = sessionId == null
         ? null
@@ -76,6 +78,11 @@ class AllFeaturesPage extends ConsumerWidget {
       title: l10n.catalogAllFeatures,
       subtitle: Text(l10n.catalogAllFeaturesSubtitle),
       children: [
+        if (dafeiyu)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: DafeiyuBanner(),
+          ),
         _ConversationCard(sessionId: sessionId, title: (title?.trim().isNotEmpty ?? false) ? title!.trim() : null),
         if (sessionId != null)
           Padding(

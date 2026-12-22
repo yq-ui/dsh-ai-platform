@@ -155,6 +155,50 @@ class DafeiyuProfileCard extends StatelessWidget {
   }
 }
 
+/// A compact hero banner for hub pages: the promise on the left, the portrait
+/// on the right, always restrained to a small paper card.
+class DafeiyuBanner extends StatelessWidget {
+  const DafeiyuBanner({super.key, this.title = 'AI 赋能未来', this.subtitle = DafeiyuBrand.slogan});
+
+  final String title;
+  final String subtitle;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return DafeiyuPaperCard(
+      padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    color: theme.colorScheme.onSurface,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.6,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  subtitle,
+                  style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.4),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          const DafeiyuAvatar(size: 54, glow: true),
+        ],
+      ),
+    );
+  }
+}
+
 /// A flat paper card for the Dafeiyu look: hairline border, no heavy shadow.
 class DafeiyuPaperCard extends StatelessWidget {
   const DafeiyuPaperCard({super.key, required this.child, this.padding = const EdgeInsets.all(16), this.onTap, this.radius = 16});
