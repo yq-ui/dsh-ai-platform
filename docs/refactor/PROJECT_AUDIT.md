@@ -134,7 +134,7 @@ app/lib/main.dart
 - `app/lib/ui/shell/home_shell.dart:79`：HomeShell 类定义与抽屉/快捷面板注释。
 - `app/lib/ui/settings/index/spots.dart:70-120`：49 个设置页 id。
 - `app/lib/links/page_links.dart:33-55`：深链白名单与注册。
-- `app/lib/themes/theme_pack.dart:49-93`：主题枚举；`:1852` 纸墨；`:2449` 冰雾水墨；`:2620` builtIns。
+- `app/lib/themes/theme_pack.dart:49-93`：主题枚举；`:1852` 纸墨；`:2450` 冰雾水墨；`:2623` 大肥鱼主题；`:2798` builtIns。
 - `app/lib/ui/theme/whale_girl_sprite.dart`：鲸鱼少女精灵裁切组件。
 - `app/android/app/src/main/AndroidManifest.xml:1-484`：权限与组件完整声明。
 - `docs/architecture.md`：官方架构与功能垂线矩阵（仓库内既有文档，作为交叉参照）。
