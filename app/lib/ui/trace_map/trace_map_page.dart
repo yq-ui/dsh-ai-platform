@@ -11,6 +11,7 @@ import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import '../theme/whale_girl_sprite.dart';
 import 'trace_map_model.dart';
+import '../fish/fish_mind_map.dart';
 
 String _t(BuildContext context, String zh, String en) =>
     (Localizations.maybeLocaleOf(context)?.languageCode ?? 'zh') == 'zh' ? zh : en;
@@ -21,7 +22,7 @@ class TraceMapPage extends ConsumerStatefulWidget {
   final String sessionId;
 
   static Route<void> route(String sessionId) =>
-      MaterialPageRoute<void>(builder: (_) => TraceMapPage(sessionId: sessionId));
+      MaterialPageRoute<void>(builder: (_) => FishMindMapPage(sessionId: sessionId));
 
   @override
   ConsumerState<TraceMapPage> createState() => _TraceMapPageState();
