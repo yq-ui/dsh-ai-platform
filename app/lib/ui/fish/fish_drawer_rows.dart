@@ -18,6 +18,12 @@ import '../workspace/workspaces_page.dart';
 import '../shell/drawer/drawer_destination.dart';
 import '../shell/sessions_drawer.dart' show SessionsDrawer;
 
+class FishDrawerGroupController extends Notifier<bool> {
+  @override bool build() => false;
+  void toggle() => state = !state;
+}
+final fishDrawerGroupProvider = NotifierProvider<FishDrawerGroupController,bool>(FishDrawerGroupController.new);
+
 String _t(BuildContext context,String zh,String en)=>(Localizations.maybeLocaleOf(context)?.languageCode ?? 'zh')=='zh'?zh:en;
 
 /// The functional group that sits above the real conversation list in the
@@ -40,6 +46,7 @@ class FishDrawerGroup extends ConsumerWidget {
   }
   @override Widget build(BuildContext context,WidgetRef ref){
     final sessionId=ref.watch(currentSessionProvider);
+    final expanded=ref.watch(fishDrawerGroupProvider);
     final name=fishName(ref);
     final subtitle=fishSubtitle(ref);
     final tiles=<(IconData,String,VoidCallback)>[
@@ -53,19 +60,25 @@ class FishDrawerGroup extends ConsumerWidget {
       (AppIcons.team,_t(context,'Agent 团队','Agent teams'),()=>_push(context,const FishTeamPage())),
       (AppIcons.trajectory,_t(context,'思维图谱','Mind map'),()=>_push(context,FishMindMapPage(sessionId:sessionId))),
     ];
+    final head=InkWell(
+      onTap:()=>ref.read(fishDrawerGroupProvider.notifier).toggle(),
+      child:Padding(padding:const EdgeInsets.fromLTRB(_edge+4,4,_edge+4,4),child:Row(children:[
+        const FishAvatar(size:34),
+        const SizedBox(width:9),
+        Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Text(name,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:14,fontWeight:FontWeight.w700,color:fishInk)),
+          Text(subtitle,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:10.5,color:fishMuted)),
+        ])),
+        Text(expanded?'收起':'功能',style:const TextStyle(fontSize:11,color:fishMuted)),
+        Icon(expanded?AppIcons.collapse:AppIcons.expand,size:16,color:fishMuted),
+      ])),
+    );
+    if(!expanded) return head;
     return Padding(
-      padding:const EdgeInsets.fromLTRB(_edge+4,2,_edge+4,8),
+      padding:const EdgeInsets.fromLTRB(_edge+4,2,_edge+4,6),
       child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-        Row(children:[
-          const FishAvatar(size:44),
-          const SizedBox(width:10),
-          Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-            Text(name,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:15,fontWeight:FontWeight.w700,color:fishInk)),
-            const SizedBox(height:2),
-            Text(subtitle,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:11,color:fishMuted)),
-          ])),
-        ]),
-        const SizedBox(height:10),
+        head,
+        const SizedBox(height:6),
         FishGlass(radius:18,padding:const EdgeInsets.symmetric(horizontal:4,vertical:6),child:Column(mainAxisSize:MainAxisSize.min,children:[
           for(var row=0;row<2;row++) Padding(
             padding:const EdgeInsets.symmetric(vertical:1),
@@ -74,7 +87,7 @@ class FishDrawerGroup extends ConsumerWidget {
             ]),
           ),
         ])),
-        const SizedBox(height:8),
+        const SizedBox(height:6),
         FishGlass(radius:16,padding:const EdgeInsets.symmetric(vertical:2),child:Column(mainAxisSize:MainAxisSize.min,children:[
           _Row(icon:AppIcons.settings,label:_t(context,'设置中心','Settings'),onTap:()=>onOpen(DrawerDestination.settings)),
           const FishDivider(),
