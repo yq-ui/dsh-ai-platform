@@ -175,6 +175,9 @@ class BrandLockup extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    // The default lockup follows the Dafeiyu pack; other packs and tests keep DSH.
+    final dafeiyu = DshThemeStyle.of(context).pack?.id == ThemePack.dafeiyuId && label == AppInfo.wordmark;
+    final shownLabel = dafeiyu ? '大肥鱼' : label;
     // The word's drawn size: the glyph and the gap scale with the text.
     final drawn = MediaQuery.textScalerOf(context).scale(_size);
     final glyph = drawn * glyphScale;
@@ -186,14 +189,16 @@ class BrandLockup extends StatelessWidget {
         _GlyphBaseline(
           // A baseline this far below the glyph's top puts its visual centre on the
           // word's x-height (or cap-height) centre when the row aligns baselines.
-          baseline: glyph * BrandMark.visualCentre.dy + centreRise(label, drawn),
+          baseline: glyph * BrandMark.visualCentre.dy + centreRise(shownLabel, drawn),
           child: BrandMark(size: glyph, color: glyphColor),
         ),
         SizedBox(width: drawn * gapScale),
         word ??
             Text(
-              label,
-              style: AppType.wordmark(size: _size, color: color ?? scheme.onSurface),
+              shownLabel,
+              style: AppType.wordmark(size: _size, color: color ?? scheme.onSurface).copyWith(
+                letterSpacing: dafeiyu ? 1.5 : null,
+              ),
             ),
       ],
     );

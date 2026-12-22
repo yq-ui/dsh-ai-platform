@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
 import '../../state/visit_days_state.dart';
+import '../common/dafeiyu_brand.dart';
 import '../common/pressable.dart';
 import '../common/sliding_number.dart';
 import '../theme/theme.dart';
@@ -34,9 +35,12 @@ class DrawerTopLine extends ConsumerWidget {
     // The calendar's 「一共」: today counts once its bubble is lit.
     final days = visits.days.length - (unlit && visits.days.contains(today) ? 1 : 0);
     final size = height * 0.95;
+    final dafeiyu = DshThemeStyle.of(context).pack?.id == ThemePack.dafeiyuId;
     final Widget line;
     if (days == 0) {
-      line = BrandLockup(key: const ValueKey('brand'), height: height);
+      line = dafeiyu
+          ? const DafeiyuLockup(key: ValueKey('brand'), avatarSize: 34)
+          : BrandLockup(key: const ValueKey('brand'), height: height);
     } else {
       // The words around the figures, in the language's own order.
       final words = l10n.visitTopLine(days);

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../l10n/l10n.dart';
 import '../../state/app_info.dart';
+import '../common/dafeiyu_brand.dart';
 import '../common/fade_in.dart';
 import '../fx/metal/metal_text.dart';
 import '../shell/brand_mark.dart';
@@ -23,10 +24,11 @@ class WelcomePage extends StatelessWidget {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final colors = DshColors.of(context);
+    final dafeiyu = DshThemeStyle.of(context).pack?.id == ThemePack.dafeiyuId;
     return OnboardingScaffold(
       children: [
         const Spacer(flex: 5),
-        const Center(child: _BrandArrival()),
+        if (dafeiyu) const Center(child: DafeiyuAvatar(size: 92, glow: true)) else const Center(child: _BrandArrival()),
         const SizedBox(height: 36),
         FadeSlideIn(
           delay: const Duration(milliseconds: 180),
@@ -35,9 +37,9 @@ class WelcomePage extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.only(left: 3),
             child: Text(
-              AppInfo.wordmark,
+              dafeiyu ? DafeiyuBrand.name : AppInfo.wordmark,
               textAlign: TextAlign.center,
-              style: AppType.wordmark(size: 15, color: colors.textTertiary).copyWith(letterSpacing: 3),
+              style: AppType.wordmark(size: dafeiyu ? 20 : 15, color: dafeiyu ? theme.colorScheme.onSurface : colors.textTertiary).copyWith(letterSpacing: dafeiyu ? 4 : 3),
             ),
           ),
         ),

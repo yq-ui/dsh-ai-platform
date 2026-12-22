@@ -412,6 +412,7 @@ class _PackLook {
     this.imageAlign = ThemeBackdropAlign.center,
     this.imageRepeat = false,
     this.inkWash = false,
+    this.dafeiyuWash = false,
   });
 
   final ThemeGlowLayout glow;
@@ -441,6 +442,9 @@ class _PackLook {
 
   /// The glacier theme's painted ink-wash mountains and water lines.
   final bool inkWash;
+
+  /// Dafeiyu's quiet ink-grey mountains and mist, without the glacier blue cast.
+  final bool dafeiyuWash;
 
   /// What [_packFramesProvider] is asked for.
   (FrameSource, _Soften?)? get key => source == null ? null : (source!, soften);
@@ -520,7 +524,8 @@ class _PackLook {
       imageBlur: s.backdropBlur,
       imageAlign: s.backdropAlign,
       imageRepeat: s.backdropRepeat,
-      inkWash: pack.id == ThemePack.glacierInkId,
+      inkWash: pack.id == ThemePack.glacierInkId || pack.id == ThemePack.dafeiyuId,
+      dafeiyuWash: pack.id == ThemePack.dafeiyuId,
     );
   }
 
@@ -540,6 +545,7 @@ class _PackLook {
     imageAlign: imageAlign,
     imageRepeat: imageRepeat,
     inkWash: inkWash,
+    dafeiyuWash: dafeiyuWash,
   );
 
   @override
@@ -558,7 +564,8 @@ class _PackLook {
       other.imageBlur == imageBlur &&
       other.imageAlign == imageAlign &&
       other.imageRepeat == imageRepeat &&
-      other.inkWash == inkWash;
+      other.inkWash == inkWash &&
+      other.dafeiyuWash == dafeiyuWash;
 
   @override
   int get hashCode => Object.hash(
@@ -576,6 +583,7 @@ class _PackLook {
     imageAlign,
     imageRepeat,
     inkWash,
+    dafeiyuWash,
   );
 }
 
@@ -1649,7 +1657,7 @@ class _BackdropPainter extends CustomPainter {
       };
       _glow(canvas, center, longest * 0.55, color);
     }
-    if (pack?.inkWash ?? false) _paintInkWash(canvas, size);
+    if (pack?.inkWash ?? false) _paintInkWash(canvas, size, dafeiyu: pack?.dafeiyuWash ?? false);
     if (pack == null) return;
     final shown = pack.picture;
     if (shown?.image case final image?) {
@@ -1686,14 +1694,23 @@ class _BackdropPainter extends CustomPainter {
   }
 
   /// Frozen peaks, quiet mist and a few water lines behind the translucent UI.
-  void _paintInkWash(Canvas canvas, Size size) {
+  void _paintInkWash(Canvas canvas, Size size, {bool dafeiyu = false}) {
     final w = size.width;
     final h = size.height;
     final dark = top.computeLuminance() < 0.45;
     final rect = Offset.zero & size;
-    final peak = dark ? const Color(0xFF5B8EC9) : const Color(0xFF8CB9E8);
-    final haze = dark ? const Color(0xFF10263F) : const Color(0xFFF6FBFF);
-    final water = dark ? const Color(0xFF6CA5DD) : const Color(0xFF7EAEE0);
+    // Dafeiyu keeps the same hand-drawn ridges but inks them in quiet grey-blue,
+    // with a lighter hand than the glacier theme's bright blue wash.
+    final peak = dafeiyu
+        ? (dark ? const Color(0xFF4E5C6B) : const Color(0xFF748393))
+        : (dark ? const Color(0xFF5B8EC9) : const Color(0xFF8CB9E8));
+    final haze = dafeiyu
+        ? (dark ? const Color(0xFF111419) : const Color(0xFFF4F5F3))
+        : (dark ? const Color(0xFF10263F) : const Color(0xFFF6FBFF));
+    final water = dafeiyu
+        ? (dark ? const Color(0xFF526171) : const Color(0xFF8796A4))
+        : (dark ? const Color(0xFF6CA5DD) : const Color(0xFF7EAEE0));
+    final wash = dafeiyu ? 0.62 : 1.0;
 
     void ridge(Path path, double alpha) {
       canvas.drawPath(
@@ -1703,7 +1720,7 @@ class _BackdropPainter extends CustomPainter {
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
             colors: [
-              peak.withValues(alpha: alpha * 0.28),
+              peak.withValues(alpha: alpha * (dafeiyu ? 0.22 : 0.28)),
               peak.withValues(alpha: 0),
             ],
           ).createShader(rect),
@@ -1746,7 +1763,7 @@ class _BackdropPainter extends CustomPainter {
           end: Alignment.bottomCenter,
           colors: [
             haze.withValues(alpha: 0),
-            haze.withValues(alpha: dark ? 0.22 : 0.50),
+            haze.withValues(alpha: (dark ? 0.22 : 0.50) * wash),
             haze.withValues(alpha: 0),
           ],
         ).createShader(Rect.fromLTWH(0, h * 0.28, w, h * 0.20)),
@@ -1757,7 +1774,7 @@ class _BackdropPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
       ..strokeWidth = 1.2
-      ..color = water.withValues(alpha: dark ? 0.16 : 0.20);
+      ..color = water.withValues(alpha: (dark ? 0.16 : 0.20) * wash);
     for (final f in [0.86, 0.90, 0.94]) {
       final y = h * f;
       final path = Path()
@@ -1773,7 +1790,7 @@ class _BackdropPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
       ..strokeWidth = 1.3
-      ..color = water.withValues(alpha: dark ? 0.28 : 0.36);
+      ..color = water.withValues(alpha: (dark ? 0.28 : 0.36) * wash);
     void fly(double x, double y, double s) {
       canvas.drawPath(
         Path()

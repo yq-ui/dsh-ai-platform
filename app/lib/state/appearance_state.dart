@@ -254,9 +254,9 @@ final activeThemePackProvider = Provider<ThemePack?>((ref) {
   final settings = ref.watch(appearanceProvider);
   final id = settings.themePackId;
   if (id == null || id.isEmpty) {
-    // The default ice-blue ink room: only when the person has not chosen a
-    // different accent or theme. Picking any other accent keeps that choice.
-    return settings.source == AccentSource.preset && settings.presetId == 'mist' ? ThemePack.glacierInk : null;
+    // The default Dafeiyu paper-and-ink room: only when the person has not chosen
+    // a different accent or theme. Picking any other accent keeps that choice.
+    return settings.source == AccentSource.preset && settings.presetId == 'mist' ? ThemePack.dafeiyu : null;
   }
   final builtIn = ThemePack.builtInById(id);
   if (builtIn != null) return builtIn;

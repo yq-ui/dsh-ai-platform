@@ -21,6 +21,7 @@ void main() {
 
   test('built-in theme packs round-trip through JSON and project distinct theme styles', () {
     expect(ThemePack.builtIns.map((p) => p.id), [
+      'dafeiyu',
       'paper',
       'bamboo-celadon',
       'terminal-noir',
@@ -46,6 +47,19 @@ void main() {
     expect(paperStyle.components.headerStyle, ThemeHeaderStyle.ghost);
     expect(paperStyle.components.sendButtonStyle, ThemeSendButtonStyle.ink);
     expect(paperStyle.emptyState.heroStyle, ThemeHeroStyle.seal);
+
+    final dafeiyuLight = buildLightTheme(accent: AppAccent.fromThemePack(ThemePack.dafeiyu), themePack: ThemePack.dafeiyu);
+    final dafeiyuDark = buildDarkTheme(accent: AppAccent.fromThemePack(ThemePack.dafeiyu), themePack: ThemePack.dafeiyu);
+    final dafeiyuSurfaces = dafeiyuLight.extension<DshSurfaces>()!;
+    expect(dafeiyuSurfaces.glowPrimary, Colors.transparent);
+    expect(dafeiyuSurfaces.chrome.blurs, isFalse);
+    expect(dafeiyuSurfaces.card.shadows, isEmpty);
+    final dafeiyuStyle = dafeiyuLight.extension<DshThemeStyle>()!;
+    expect(dafeiyuStyle.components.headerStyle, ThemeHeaderStyle.minimal);
+    expect(dafeiyuStyle.components.composerStyle, ThemeComposerStyle.solidPaper);
+    expect(dafeiyuStyle.emptyState.heroStyle, ThemeHeroStyle.whale);
+    expect(dafeiyuStyle.pack?.id, ThemePack.dafeiyuId);
+    expect(dafeiyuDark.extension<DshThemeStyle>()?.pack, ThemePack.dafeiyu);
   });
 
   Map<String, Object?> seamManifest([Map<String, Object?> overrides = const {}]) => {
@@ -447,8 +461,8 @@ void main() {
     final container = ProviderContainer();
     addTearDown(container.dispose);
 
-    // No stored pack: the default glacial ink room is active.
-    expect(container.read(activeThemePackProvider), ThemePack.glacierInk);
+    // No stored pack: the default Dafeiyu paper-and-ink room is active.
+    expect(container.read(activeThemePackProvider), ThemePack.dafeiyu);
     await container.read(appearanceProvider.notifier).selectThemePack('paper');
     expect(container.read(activeThemePackProvider), ThemePack.paper);
     expect(container.read(accentProvider).seed, const Color(0xFFA14732));

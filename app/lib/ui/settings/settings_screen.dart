@@ -28,6 +28,7 @@ import '../account/account_page.dart';
 import '../account/account_widgets.dart';
 import '../chat/balance_widgets.dart' show formatMoney;
 import '../common/ask_ai.dart';
+import '../common/dafeiyu_brand.dart';
 import '../common/overview_card.dart';
 import '../common/search_capsule.dart';
 import '../common/status_chip.dart';
@@ -100,6 +101,7 @@ class SettingsScreen extends ConsumerWidget {
     final runtime = ref.watch(localRuntimeProvider);
     final engine = EngineStatusView.of(runtime);
     final colors = DshColors.of(context);
+    final dafeiyu = DshThemeStyle.of(context).pack?.id == ThemePack.dafeiyuId;
     final notifier = ref.read(settingsProvider.notifier);
     final android = ref.watch(androidSystemFeaturesProvider);
     final ios = ref.watch(operatingSystemProvider) == 'ios';
@@ -149,6 +151,11 @@ class SettingsScreen extends ConsumerWidget {
             onTap: () => Navigator.of(context).push(SettingsSearchPage.route()),
           ),
         ),
+        if (dafeiyu)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: DafeiyuProfileCard(),
+          ),
         const SettingsOverview(),
         if (slim.shows(SlimFeature.whaleIsland)) const WhaleIslandSettingsBanner(),
         SettingsSection(

@@ -431,9 +431,9 @@ class ChatEmptyState extends StatelessWidget {
     TextStyle glyphStyle(double size, Color color) =>
         theme.textTheme.displaySmall!.copyWith(fontSize: size * scale, height: 1.1, color: color);
     return switch (emptySpec.heroStyle) {
-      ThemeHeroStyle.whale when themeStyle.pack?.id == ThemePack.glacierInkId => WhaleGirlSprite(
+      ThemeHeroStyle.whale when themeStyle.pack?.id == ThemePack.glacierInkId || themeStyle.pack?.id == ThemePack.dafeiyuId => WhaleGirlSprite(
         pose: WhaleGirlPose.happy,
-        scale: compact ? 1.3 : 1.7,
+        scale: themeStyle.pack?.id == ThemePack.dafeiyuId ? (compact ? 1.05 : 1.35) : (compact ? 1.3 : 1.7),
         animate: false,
       ),
       ThemeHeroStyle.whale => WhaleTail(
