@@ -63,6 +63,44 @@ class LinuxDesktopManager(private val sessions: LinuxSessionManager) {
         nohup dbus-launch --exit-with-session startxfce4 >/tmp/xfce.log 2>&1 &
     """.trimIndent()
 
+    /** XFCE 起来后补浅色壁纸与根窗口颜色：不补的话首帧抓图是全黑。 */
+    private val paintWallpaper = """
+        export DISPLAY=:0
+        export XDG_RUNTIME_DIR=/run/user/0
+        mkdir -p /usr/share/backgrounds
+        if [ ! -f /usr/share/backgrounds/dsh-paper.png ]; then
+          if command -v convert >/dev/null 2>&1; then
+            convert -size 1280x720 gradient:#f4f2f5-#e8ecf2 /usr/share/backgrounds/dsh-paper.png 2>/dev/null || true
+          fi
+        fi
+        command -v xsetroot >/dev/null 2>&1 && xsetroot -solid #eceff4 2>/dev/null || true
+        if [ -f /usr/share/backgrounds/dsh-paper.png ] && command -v xfconf-query >/dev/null 2>&1; then
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            xfconf-query -c xfce4-desktop -m >/dev/null 2>&1 && break
+            sleep 0.5
+          done
+          xfconf-query -c xfce4-desktop -l 2>/dev/null | grep -E 'last-image$' > /tmp/dsh-wp.props 2>/dev/null || true
+          while read -r prop; do
+            [ -n "${'$'}prop" ] && xfconf-query -c xfce4-desktop -p "${'$'}prop" -s /usr/share/backgrounds/dsh-paper.png 2>/dev/null || true
+          done < /tmp/dsh-wp.props
+        fi
+        if command -v xfdesktop >/dev/null 2>&1; then
+          pkill -f "[x]fdesktop" 2>/dev/null || true
+          nohup xfdesktop >/tmp/xfdesktop.log 2>&1 &
+        fi
+    """.trimIndent()
+
+    private fun writeWallpaperScript(rootfs: String): File? {
+        return try {
+            val file = File(File(rootfs), "tmp/dsh-wallpaper.sh")
+            file.parentFile?.mkdirs()
+            file.writeText(paintWallpaper)
+            file
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     /** 客体内等待 XFCE 出现并写就绪标记；单次 proot 启动，宿主直接读文件。 */
     private val readyWatcher = """
         if timeout 60 sh -c 'until pgrep -f "[x]fce4-session|[x]fwm4" >/dev/null 2>&1; do sleep 0.25; done'; then
@@ -207,6 +245,13 @@ class LinuxDesktopManager(private val sessions: LinuxSessionManager) {
             if (mode == "proot" && waited >= 1500 && !sessions.isDetachedAlive(session)) break
             Thread.sleep(250)
             waited += 250
+        }
+        if (outcome == "ok") {
+            runCatching {
+                writeWallpaperScript(rootfs)?.let {
+                    sessions.runCommand(session, "/bin/sh /tmp/dsh-wallpaper.sh >/tmp/dsh-wallpaper.out 2>&1", 25_000L)
+                }
+            }
         }
         if (outcome != "ok") {
             val log = logTail(rootfs)
