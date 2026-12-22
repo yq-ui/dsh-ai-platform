@@ -88,6 +88,7 @@
 - 工作区：`app/lib/ui/workspace/workspaces_page.dart` 在 `dafeiyu` 主题下增加 `DafeiyuBanner`。
 - 全部功能：`app/lib/ui/features/all_features_page.dart` 在 `dafeiyu` 主题下增加 `DafeiyuBanner`。
 - 插件页：`app/lib/ui/plugins/plugins_screen.dart` 在 `dafeiyu` 主题下增加 `DafeiyuBanner`。
+- 思考胶囊：`app/lib/ui/chat/widgets/thinking_pill.dart` 在有主题包时改用 `colorScheme.primary`（大肥鱼为靛蓝），无主题包时保留原品牌蓝。
 - 其余页面（对话、工具、Agent 团队、思维图谱、49 个设置页、伙伴/酒馆等）通过 ThemePack 全局投影获得配色/表面/排版/组件样式；不在每个文件硬编码颜色。
 
 ## 6. 边界与未做项
