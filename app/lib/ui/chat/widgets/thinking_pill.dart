@@ -135,8 +135,10 @@ class _ThinkingPillState extends State<ThinkingPill> {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final dark = theme.brightness == Brightness.dark;
-    // 深色底上品牌蓝提一档亮度,图形才不发闷。
-    final brand = dark ? Color.lerp(_brandBlue, Colors.white, 0.3)! : _brandBlue;
+    // 主题包生效时跟随当前强调色（大肥鱼为靛蓝）；无主题包时保留品牌蓝。
+    final brand = DshThemeStyle.of(context).pack != null
+        ? theme.colorScheme.primary
+        : (dark ? Color.lerp(_brandBlue, Colors.white, 0.3)! : _brandBlue);
     final active = widget.active;
     final detail = StreamRow.detail(context);
 
