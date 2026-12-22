@@ -2,7 +2,7 @@
 
 - 分支：`refactor/dafeiyu-ui`（基于 `4a916e0`，`main` 未合并、未建 PR）
 - 远端分支：<https://github.com/yq-ui/dsh-ai-platform/tree/refactor/dafeiyu-ui>
-- 当前远端头：`708a8eb`（之后仅有注释/文档提交时，以 `git log -1` 为准）
+- 当前远端头：以 `git log -1` / 远端分支最新提交为准（本报告记录至 `581a5e7`，之后仅有文档回填提交）。
 - 交付方式：代码在隔离分支，等待人工审阅后合并；`main` 与正式发布流程未改动。
 
 ## 1. 已完成内容
@@ -58,8 +58,18 @@
 | 云端全量 CI（上一提交） | run `51089807245`（commit `4b632a4`） | 同样 16 failure / 7 success / 2 skipped，与基线一致 |
 | 主题/外观定向测试 | run `51095467630`（commit `786d30e`） | 32 passed，4 failed（仅 `performance_golden_test` 基线 MissingPluginException） |
 | 品牌组件定向测试 | run `51100831099`（commit `7ebbb05`） | success（`test/ui/dafeiyu_brand_test.dart` 2 项通过） |
-| 云端 APK 构建（完整运行时） | run `51095650364`（commit `786d30e`，runtime=true） | 运行中/待回填 |
-| 云端 APK 构建（UI-only 快速） | run `51104489322`（commit `708a8eb`，runtime=false） | 运行中/待回填 |
+| 云端 APK 构建（完整运行时） | run `51095650364`（commit `786d30e`，runtime=true） | **success**；产物已发布到 release `apk-20261222-51095650364` |
+| 云端 APK 构建（UI-only 快速） | run `51104489322`（commit `708a8eb`，runtime=false） | 已取消（完整运行时构建已成功，避免重复产物） |
+
+## 3.1 APK 产物
+
+- Release：<https://github.com/yq-ui/dsh-ai-platform/releases/tag/apk-20261222-51095650364>
+- Asset：`app-arm64-release.apk`
+- 大小：`1,580,711,221` bytes（约 1.58 GB，包含完整运行时 rootfs/box64/内置技能插件）
+- SHA256：`00a585ccbdcb3e6f81175848962124537048270d97acfb7d62aa686ed2196e79`
+- 构建 commit：`786d30e`（分支 `refactor/dafeiyu-ui`；包含大肥鱼主题、品牌组件、入口页横幅与思考胶囊适配；后续提交为测试/文档与主题选择器默认高亮）
+- 本地未下载该 APK：当前环境到 GitHub release CDN 实测约 14 KB/s，1.58 GB 需数十小时；发布元数据、大小与 SHA256 已通过 GitHub API 核对。
+- 说明：APK 使用 CI debug keystore 签名、side `.test` 包名，与仓库既有 `build-apk.yml` 流程一致；未走 `release-apk.yml` 正式发布签名。
 
 ## 4. 已知基线问题（非本次引入）
 
