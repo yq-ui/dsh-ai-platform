@@ -32,7 +32,7 @@ Future<void> _settleImages(WidgetTester tester) async {
   final context = tester.element(find.byKey(const Key('fish-shot')));
   await tester.runAsync(() async {
     for (final name in ['splash','portrait','home_banner','profile_banner','branch','workspace_girl','team_girl','friend1','friend2','friend3','friend4']) {
-      await precacheImage(AssetImage('assets/ink/crops/$name.jpg'), context);
+      await precacheImage(AssetImage('assets/ink/crops/$name.png'), context);
     }
     await Future<void>.delayed(const Duration(milliseconds: 80));
   });
