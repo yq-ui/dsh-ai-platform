@@ -7,13 +7,17 @@ import '../../state/sessions_state.dart';
 import '../../state/workspaces_state.dart';
 import '../common/fish_paper.dart';
 import '../features/all_features_page.dart';
+import '../features/skills_page.dart';
 import '../files/files_page.dart';
+import '../plugins/plugins_screen.dart';
 import '../terminal/terminal_page.dart';
 import '../theme/app_icons.dart';
 import '../web/dsh_web_launcher.dart';
 import '../workspace/workspace_actions.dart';
 import '../workspace/workspaces_page.dart';
 import 'fish_kit.dart';
+import 'fish_mind_map.dart';
+import 'fish_team.dart';
 
 String _t(BuildContext context,String zh,String en)=>(Localizations.maybeLocaleOf(context)?.languageCode ?? 'zh')=='zh'?zh:en;
 
@@ -59,6 +63,16 @@ class _FishWorkspaceState extends ConsumerState<FishWorkspace> {
           Expanded(child:_QuickTool(icon:AppIcons.browser,label:_t(context,'浏览器','Browser'),color:const Color(0xff647eb4),onTap:()=>openDshWeb(context,ref))),
           const SizedBox(width:7),
           Expanded(child:_QuickTool(icon:AppIcons.allFeatures,label:_t(context,'更多','More'),color:const Color(0xff78869d),onTap:()=>_push(const AllFeaturesPage()))),
+        ]),
+        const SizedBox(height:7),
+        Row(children:[
+          Expanded(child:_QuickTool(icon:AppIcons.team,label:_t(context,'Agent 团队','Agent team'),color:const Color(0xff7a6aa8),onTap:()=>_push(const FishTeamPage()))),
+          const SizedBox(width:7),
+          Expanded(child:_QuickTool(icon:AppIcons.trajectory,label:_t(context,'思维图谱','Mind map'),color:const Color(0xff4f7f97),onTap:()=>_push(FishMindMapPage(sessionId:sessionId)))),
+          const SizedBox(width:7),
+          Expanded(child:_QuickTool(icon:AppIcons.skill,label:_t(context,'技能中心','Skills'),color:const Color(0xff9a7a5f),onTap:()=>_push(SkillsPage(sessionId:sessionId ?? '')))),
+          const SizedBox(width:7),
+          Expanded(child:_QuickTool(icon:AppIcons.plugin,label:_t(context,'插件中心','Plugins'),color:const Color(0xff5f8a76),onTap:()=>_push(const PluginsScreen()))),
         ]),
       ])),
     ]))));
