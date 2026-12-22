@@ -176,7 +176,11 @@ class _ThemePacksSectionState extends ConsumerState<ThemePacksSection> {
   Widget build(BuildContext context) {
     final english = AppLocale.isEnglish;
     final lang = english ? 'en' : 'zh';
-    final activeId = ref.watch(appearanceProvider.select((s) => s.themePackId));
+    final appearance = ref.watch(appearanceProvider);
+    final activeId = appearance.themePackId;
+    // With no stored pack the Dafeiyu theme is the default; show it as selected
+    // instead of a separate "Mist Glass (Default)" row that would do the same.
+    final defaultDafeiyu = activeId == null && appearance.source == AccentSource.preset && appearance.presetId == 'mist';
     final userThemes = ref.watch(userThemesProvider).value ?? const <ThemePack>[];
     final workshopAvailable = ref.watch(workshopAvailableProvider);
 
@@ -184,23 +188,13 @@ class _ThemePacksSectionState extends ConsumerState<ThemePacksSection> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ListPageRow(
-          key: const ValueKey('theme-pack-default'),
-          icon: AppIcons.theme,
-          title: english ? 'Mist Glass (Default)' : '晨雾玻璃（默认）',
-          subtitle: english ? 'Translucent glass chrome with ambient hue glow' : '半透明磨砂玻璃与柔和环境光晕',
-          trailing: activeId == null
-              ? Icon(AppIcons.selected, size: 18, color: Theme.of(context).colorScheme.primary)
-              : null,
-          onTap: () => unawaited(_selectPack(null)),
-        ),
         for (final pack in ThemePack.builtIns) ...[
           const SizedBox(height: 2),
           _ThemePackRow(
             key: ValueKey('theme-pack-${pack.id}'),
             pack: pack,
             languageCode: lang,
-            selected: activeId == pack.id,
+            selected: activeId == pack.id || (defaultDafeiyu && pack.id == ThemePack.dafeiyuId),
             onTap: () => unawaited(_selectPack(pack.id)),
             onCustomize: () => unawaited(_openStudio(pack)),
             onExport: () => unawaited(_exportZip(pack)),

@@ -9,6 +9,7 @@
 - `app/lib/state/appearance_state.dart:251-259`：当 `themePackId` 为空且仍处于默认 `mist` 预设时，返回 `ThemePack.dafeiyu`。
 - 用户显式选择的主题包（`paper`、`bamboo-celadon`、`terminal-noir`、`sakura-card`、`amber-cafe`、`glacier-ink` 或用户导入包）完全保留，不被默认覆盖。
 - 选择其他强调色预设（非 `mist`）时仍回退到无主题包的中性外观；不改变存储 key、不强制迁移已有设置。
+- 外观 › 主题包列表不再显示会重复指向大肥鱼主题的「晨雾玻璃（默认）」行；未保存主题包时直接高亮「大肥鱼」行，仍可自定义/导出/切换其他主题包。
 - 主题包是声明式的：通过 `theme_style.dart` 投影为 `ThemeData`、`DshColors`、`DshSurfaces`、`DshThemeStyle`，全部 49 个设置页与各功能页自动继承配色、表面、圆角、排版和组件样式。
 
 ## 2. 色彩 Token
@@ -91,7 +92,22 @@
 - 思考胶囊：`app/lib/ui/chat/widgets/thinking_pill.dart` 在有主题包时改用 `colorScheme.primary`（大肥鱼为靛蓝），无主题包时保留原品牌蓝。
 - 其余页面（对话、工具、Agent 团队、思维图谱、49 个设置页、伙伴/酒馆等）通过 ThemePack 全局投影获得配色/表面/排版/组件样式；不在每个文件硬编码颜色。
 
-## 6. 边界与未做项
+## 6. 页面覆盖矩阵（B–H 当前状态）
+
+| 领域 | 显式大肥鱼改造 | 主题包全局投影 | 业务逻辑 |
+|---|---|---|---|
+| 闪屏/欢迎 | 欢迎页头像与字标（`dafeiyu` 主题下） | 是 | 未改；系统启动图标保持原样 |
+| 首页/聊天 | 空状态角色主视觉、问候/副标题、思考胶囊强调色 | 顶栏、输入框、气泡、建议卡、代码块、分隔线 | 流式状态机/会话逻辑未改 |
+| 抽屉 | 字标切换为「大肥鱼」，首日头像+副标题锁定 | 抽屉表面/行/搜索/快捷按钮 | 会话/分组/搜索逻辑未改 |
+| 设置 | 首页品牌资料卡 | 49 个设置页、卡片、分组、搜索 | 设置 id/深链/条件显示未改 |
+| 工作区 | 入口品牌横幅 | 列表卡片/空状态/弹层 | 工作区操作未改 |
+| 全部功能 | 入口品牌横幅 | 功能卡片/分组 | 29 项目录与路由未改 |
+| 插件 | 入口品牌横幅 | 已安装/市场列表/弹层 | 安装/市场逻辑未改 |
+| Agent 团队/BOT/思维图谱 | 无额外硬编码（沿用 PageHero/主题） | 页面表面/卡片/图谱配色 | 团队/图谱逻辑未改 |
+| 手机操控/Linux/终端/语音/媒体/伙伴/酒馆/更新/诊断 | 无额外硬编码 | 页面表面/卡片/弹层 | 未改 |
+| 官方 DSH Web（WebView） | 不适用 | 否（Web 端自管） | 未改 |
+
+## 7. 边界与未做项
 
 - 不改变 `AppInfo.name`、Android `appLabel`、包名、深链 scheme、通道名、数据库 schema、模型 ID、权限声明。
 - 官方 DSH Web WebView（`uiMode=web`）不读取 Flutter 主题包，其外观仍由 Web 端控制。
@@ -99,7 +115,7 @@
 - 旧主题包（纸墨、竹韵青瓷、极夜终端、落樱手账、琥珀咖啡馆、冰雾水墨）全部保留；`glacier-ink` 仍是可选主题，只是不再作为默认。
 - 旧 `BrandLockup` 的 DSH 几何测试、分享卡片文案、系统提示与诊断中的 DSH Go 名称保持不变。
 
-## 7. 验证
+## 8. 验证
 
 - 本地：`/opt/dart-arm64/dart-sdk/bin/dart format --output=none` 对改动 Dart 文件做语法解析（exit 0）；`git diff --check`。
 - 云端：GitHub Actions `ci.yml` → `Flutter analyze`、Flutter 分片（含 `themes_plain_0`、`settings_widget_0`、`ui_config_widget_0`、`performance_widget_0`）。
