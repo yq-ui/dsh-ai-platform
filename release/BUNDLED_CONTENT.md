@@ -23,7 +23,7 @@
 1. 构建时 CI 把 extras 解到 rootfs 的 `opt/dsh-go/bundled`，并按新 rootfs 更新 manifest 的
    `rootfsSha256/rootfsBytes/tarSha256/tarBytes/uncompressedBytes`。
 2. `runtime/build-runtime.sh` 把 `runtime/boot/bundled-content.mjs` 与 `local-web.mjs` 一起放进
-   `/opt/dsh-go/`；`RUNTIME_REVISION` 已从 r16 升到 r20，所以旧安装升级 APK 时会走引擎层更新，
+   `/opt/dsh-go/`；`RUNTIME_REVISION` 已从 r16 升到 r21，所以旧安装升级 APK 时会走引擎层更新，
    把新的 `/opt/dsh-go`（含 bundled 与新的启动脚本）替换进去，用户自己的 home 不动。
 3. 每次引擎启动，`local-web.mjs` 在 profile 就绪后调用 `installBundledContent`：
    - 把 `bundled/skills/*` 复制到 `$DSH_HOME/skills`（带 `.dsh-bundled` 标记；用户改过的同名技能不动）；
@@ -39,6 +39,7 @@
      `@dsh-external/dsh-super-injector` 提供运行时本地插件注入与热重载。
    - 角色卡（`dshcard`）：`ci/overrides/dshcard/plugin/index.js` 内置最新插件本体，
      `ci/overrides/dshcard/cards/` 携带默认卡库；`local-dshcard` 提供 App 原生「角色卡」面板。
+     角色卡导入支持 TXT/MD/JSON（V1/V2/V3、老酒馆字段、数组/包裹多卡、任意 JSON 扁平化）/JSONL/XML（多卡）/YAML（多文档、frontmatter）/HTML/PNG（tEXt/iTXt/zTXt）/ZIP（纯 JS、嵌套），同名导入覆盖更新，卡名规范化；面板导入后可在卡库中看到并注入。
    - `local-relay-protocol`：监听 `agent/request-error`，遇到中转站协议不匹配（`unsupported_endpoint`、
      `only supports the Responses API`、`wire_api = "responses"`、中文只支持/仅支持/不支持提示、
      404 路由不存在等）时，按报错点名的协议或依次尝试 `openai-responses` / `openai-completions` /

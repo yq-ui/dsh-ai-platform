@@ -14,7 +14,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import * as crypto from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import * as zlib from 'node:zlib';
 import * as http from 'node:http';
 import { createRequire } from 'node:module';
 
@@ -461,25 +461,297 @@ export function purgeAll() {
 }
 
 // ---- 导入 ----
-function parseJsonCard(raw) {
-  const root = JSON.parse(raw);
-  const pick = (...keys) => { for (const k of keys) { const v = root?.[k] ?? root?.data?.[k]; if (typeof v === 'string' && v.trim()) return v; } return null; };
-  const card = (root && root.data && (root.data.description || root.data.first_mes || root.data.personality)) ? root.data : root;
-  const g = (k) => (typeof card[k] === 'string' && card[k].trim() ? card[k].trim() : null);
-  const nm = g('name') || g('char_name') || pick('title') || '未命名';
-  const parts = ['你的名字是「' + nm + '」。'];
-  const add = (label, v) => { if (v) parts.push('【' + label + '】\n' + v); };
-  add('设定', g('description'));
-  add('性格', g('personality'));
-  add('场景', g('scenario'));
-  add('指令', g('system_prompt'));
-  add('补充指令', g('post_history_instructions'));
-  add('补充设定', g('content') || g('prompt') || g('text') || g('persona'));
-  add('开场白', g('first_mes'));
-  add('示例对话', g('mes_example'));
-  const text = parts.join('\n\n').trim();
-  if (!text) throw new Error('JSON 没有可用字段');
-  return [{ name: nm, text }];
+const RESERVED_CARD_NAMES = new Set(['__proto__', 'constructor', 'prototype']);
+const normKey = (k) => String(k == null ? '' : k).toLowerCase().replace(/[\s_-]+/g, '');
+const CARD_META_KEYS = new Set(['spec', 'spec_version', 'avatar', 'extensions', 'create_date', 'talkativeness', 'fav', 'tags', 'creator', 'creator_notes', 'character_version', 'chat', 'date_added', 'date_last_chat', 'system_prompt_override', 'character_book', 'lorebook', 'world_info'].map(normKey));
+const CARD_FIELD_ALIASES = [
+  ['name', ['name', 'char_name', 'character_name', 'charactername', 'card_name', 'title', 'display_name', 'nickname', '角色名', '角色名称', '姓名', '名字', '名称']],
+  ['description', ['description', 'desc', 'char_persona', 'character_persona', 'persona', '人物设定', '角色设定', '角色描述', '设定', '描述', '人设', '简介', '背景', '故事背景']],
+  ['world', ['world', 'lore', '世界观', '世界设定', '背景设定']],
+  ['personality', ['personality', '性格', '人物性格', '性情', 'traits']],
+  ['scenario', ['scenario', 'world_scenario', 'worldscenario', '场景', '情景', '当前场景', '背景场景']],
+  ['system_prompt', ['system_prompt', 'system', 'systemprompt', 'instruction', 'instructions', '系统提示', '系统提示词', '系统指令', '指令']],
+  ['post_history_instructions', ['post_history_instructions', 'posthistoryinstructions', 'jailbreak', '补充指令', '后置指令', '历史后指令']],
+  ['first_mes', ['first_mes', 'first_message', 'firstmessage', 'greeting', 'char_greeting', 'chargreeting', 'opening', '开场白', '开场', '问候语', '第一句话', '初始对话']],
+  ['mes_example', ['mes_example', 'mesexample', 'example_dialogue', 'exampledialogue', 'examples', 'example_messages', '示例对话', '对话示例', '样例对话', '对话范例']],
+  ['alternate_greetings', ['alternate_greetings', 'alternategreetings', 'alternate_greeting', 'alt_greetings', '备用开场白', '备用问候', '备用开场']],
+  ['extra', ['content', 'prompt', 'text', 'extra', '正文', '内容', '补充设定', '额外设定']],
+];
+const CARD_ALIAS = new Map();
+for (const [canon, list] of CARD_FIELD_ALIASES) for (const a of list) CARD_ALIAS.set(normKey(a), canon);
+const cardFieldCanon = (k) => CARD_ALIAS.get(normKey(k)) || null;
+
+function normalizeCardName(input, fallback) {
+  const clean = (v) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  let name = clean(input);
+  if (!name) name = clean(fallback);
+  if (!name) name = '未命名';
+  if (RESERVED_CARD_NAMES.has(name)) name = clean(fallback) + '_card';
+  if (RESERVED_CARD_NAMES.has(name) || !name) name = 'card';
+  return name.slice(0, 120);
+}
+function uniqueCardName(name, used) {
+  let n = name;
+  if (!used.has(n)) return n;
+  for (let i = 2; i < 10000; i++) {
+    const suffix = ' (' + i + ')';
+    const cand = (n.slice(0, Math.max(1, 120 - suffix.length)) + suffix).trim();
+    if (!used.has(cand)) return cand;
+  }
+  return n.slice(0, 100) + '-' + Date.now();
+}
+function finalizeCards(cards, fallbackName) {
+  const out = [];
+  const used = new Set();
+  for (const card of cards || []) {
+    if (!card) continue;
+    const rawName = String(card.name == null ? '' : card.name).trim();
+    if (RESERVED_CARD_NAMES.has(rawName)) continue;
+    const text = String(card.text == null ? '' : card.text).trim();
+    if (!text) continue;
+    let name = normalizeCardName(rawName, fallbackName);
+    name = uniqueCardName(name, used);
+    used.add(name);
+    out.push({ name, text });
+  }
+  return out;
+}
+function isPlainObject(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
+function flattenValue(value, depth = 0) {
+  if (value == null) return '';
+  if (depth > 8) return '';
+  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  if (Array.isArray(value)) return value.map(v => flattenValue(v, depth + 1)).filter(Boolean).join('\n');
+  if (typeof value === 'object') {
+    const parts = [];
+    for (const [k, v] of Object.entries(value)) {
+      const t = flattenValue(v, depth + 1);
+      if (t) parts.push('【' + k + '】\n' + t);
+    }
+    return parts.join('\n\n');
+  }
+  return '';
+}
+function collectCardFields(obj) {
+  const map = new Map();
+  const greetings = [];
+  const visit = (src, depth) => {
+    if (!isPlainObject(src) || depth > 4) return;
+    for (const [k, v] of Object.entries(src)) {
+      const canon = cardFieldCanon(k);
+      if (!canon || v == null) continue;
+      if (canon === 'alternate_greetings') {
+        const items = Array.isArray(v) ? v : (typeof v === 'string' ? [v] : []);
+        for (const item of items) {
+          const t = flattenValue(item);
+          if (t) greetings.push(t);
+        }
+        continue;
+      }
+      const text = (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') ? String(v).trim() : flattenValue(v);
+      if (text && !map.has(canon)) map.set(canon, text);
+    }
+    for (const key of ['data', 'character', 'char', 'chara', 'card', 'character_card', 'characterCard', 'character_data']) {
+      const child = src[key];
+      if (isPlainObject(child)) visit(child, depth + 1);
+    }
+  };
+  visit(obj, 0);
+  if (greetings.length) map.set('alternate_greetings', greetings.map((g, i) => '（' + (i + 1) + '）' + g).join('\n'));
+  return map;
+}
+function extractLore(value) {
+  const out = [];
+  const seen = new Set();
+  const visit = (obj, depth) => {
+    if (!isPlainObject(obj) || depth > 4) return;
+    for (const [k, v] of Object.entries(obj)) {
+      const nk = normKey(k);
+      if (['characterbook', 'lorebook', 'worldinfo'].includes(nk)) {
+        const entries = Array.isArray(v) ? v : (isPlainObject(v) && Array.isArray(v.entries) ? v.entries : (isPlainObject(v) && isPlainObject(v.entries) ? Object.values(v.entries) : []));
+        for (const entry of entries) {
+          if (!isPlainObject(entry)) continue;
+          const content = flattenValue(entry.content ?? entry.text ?? entry.value ?? entry.description ?? entry);
+          if (!content || seen.has(content)) continue;
+          seen.add(content);
+          const label = entry.comment ?? entry.name ?? entry.title ?? (Array.isArray(entry.keys) ? entry.keys.join(' / ') : entry.key ?? '');
+          out.push((label ? '【' + label + '】\n' : '') + content);
+        }
+      } else if (isPlainObject(v)) {
+        visit(v, depth + 1);
+      }
+    }
+  };
+  visit(value, 0);
+  return out.join('\n\n');
+}
+function flattenUnknown(value, prefix = '', depth = 0, out = []) {
+  if (depth > 6 || out.length > 200) return out;
+  if (isPlainObject(value)) {
+    for (const [k, v] of Object.entries(value)) {
+      const nk = normKey(k);
+      if (CARD_META_KEYS.has(nk) || CARD_ALIAS.has(nk)) continue;
+      if (['data', 'character', 'char', 'chara', 'card', 'charactercard'].includes(nk)) {
+        if (isPlainObject(v)) { flattenUnknown(v, prefix, depth + 1, out); continue; }
+      }
+      if (['cards', 'characters', 'charactercards', 'items', 'list', 'entries', 'result', 'results'].includes(nk) && Array.isArray(v)) continue;
+      const label = prefix ? prefix + '.' + k : k;
+      if (v == null) continue;
+      if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
+        const t = String(v).trim();
+        if (t) out.push('【' + label + '】\n' + t);
+      } else if (Array.isArray(v)) {
+        if (v.every(x => !isPlainObject(x) && !Array.isArray(x))) {
+          const t = v.map(x => flattenValue(x)).filter(Boolean).join('\n');
+          if (t) out.push('【' + label + '】\n' + t);
+        } else {
+          v.slice(0, 50).forEach((item, i) => {
+            if (isPlainObject(item) || Array.isArray(item)) flattenUnknown(item, label + '[' + (i + 1) + ']', depth + 1, out);
+            else { const t = flattenValue(item); if (t) out.push('【' + label + '[' + (i + 1) + ']】\n' + t); }
+          });
+        }
+      } else if (isPlainObject(v)) {
+        flattenUnknown(v, label, depth + 1, out);
+      }
+    }
+  }
+  return out;
+}
+function cardFromFields(fields, name, extraSections = []) {
+  const parts = ['你的名字是「' + name + '」。'];
+  const add = (label, v) => { if (v && String(v).trim()) parts.push('【' + label + '】\n' + String(v).trim()); };
+  add('设定', fields.get('description'));
+  add('世界观', fields.get('world'));
+  add('性格', fields.get('personality'));
+  add('场景', fields.get('scenario'));
+  add('指令', fields.get('system_prompt'));
+  add('补充指令', fields.get('post_history_instructions'));
+  add('补充设定', fields.get('extra'));
+  add('开场白', fields.get('first_mes'));
+  add('备用开场白', fields.get('alternate_greetings'));
+  add('示例对话', fields.get('mes_example'));
+  for (const s of extraSections) add(s.label, s.value);
+  return parts.join('\n\n').trim();
+}
+function fieldsHaveContent(fields, extras) {
+  if (extras.length) return true;
+  for (const key of ['description', 'world', 'personality', 'scenario', 'system_prompt', 'post_history_instructions', 'extra', 'first_mes', 'alternate_greetings', 'mes_example']) {
+    if (fields.has(key)) return true;
+  }
+  return false;
+}
+function parseCardObject(obj, fallbackName, depth = 0) {
+  if (depth > 8) return [];
+  const out = [];
+  if (Array.isArray(obj)) {
+    obj.forEach((item, i) => {
+      const fb = fallbackName ? fallbackName + (obj.length > 1 ? ' #' + (i + 1) : '') : '';
+      out.push(...parseCardObject(item, fb, depth + 1));
+    });
+    return out;
+  }
+  if (obj == null) return out;
+  if (typeof obj === 'string') {
+    const t = obj.trim();
+    return t ? [{ name: normalizeCardName('', fallbackName), text: t }] : out;
+  }
+  if (typeof obj !== 'object') return [{ name: normalizeCardName('', fallbackName), text: String(obj) }];
+  const wrapperKeys = ['cards', 'characters', 'character_cards', 'characterCards', 'items', 'list', 'entries', 'result', 'results'];
+  for (const key of wrapperKeys) {
+    const v = obj[key];
+    if (Array.isArray(v) && v.length) {
+      const nested = parseCardObject(v, fallbackName, depth + 1);
+      if (nested.length) return nested;
+    }
+  }
+  const fields = collectCardFields(obj);
+  if (!fields.size) {
+    for (const key of ['data', 'character', 'char', 'chara', 'card', 'character_card', 'characterCard', 'payload']) {
+      const v = obj[key];
+      if (Array.isArray(v) && v.length) {
+        const nested = parseCardObject(v, fallbackName, depth + 1);
+        if (nested.length) return nested;
+      }
+      if (isPlainObject(v)) {
+        const nested = parseCardObject(v, fallbackName, depth + 1);
+        if (nested.length) return nested;
+      }
+    }
+  }
+  const name = normalizeCardName(fields.get('name') || (typeof obj.name === 'string' ? obj.name : '') || (isPlainObject(obj.data) && typeof obj.data.name === 'string' ? obj.data.name : ''), fallbackName);
+  const extras = [];
+  const lore = extractLore(obj);
+  if (lore) extras.push({ label: '世界书', value: lore });
+  for (const u of flattenUnknown(obj)) {
+    const m = /^【([^】]+)】\n([\s\S]*)$/.exec(u);
+    if (m) extras.push({ label: m[1], value: m[2] });
+  }
+  if (!fieldsHaveContent(fields, extras)) return out;
+  return [{ name, text: cardFromFields(fields, name, extras) }];
+}
+function splitJsonValues(text) {
+  const s = String(text == null ? '' : text).replace(/^\uFEFF/, '');
+  const values = [];
+  let i = 0;
+  const n = s.length;
+  const skipWs = () => { while (i < n && /\s/.test(s[i])) i++; };
+  while (true) {
+    skipWs();
+    if (i >= n) break;
+    if (s.startsWith('//', i) || s[i] === '#') { const nl = s.indexOf('\n', i); i = nl < 0 ? n : nl + 1; continue; }
+    const start = i;
+    if (s[i] === '{' || s[i] === '[') {
+      let depth = 0, inStr = false, esc = false, closed = false;
+      for (; i < n; i++) {
+        const c = s[i];
+        if (inStr) {
+          if (esc) { esc = false; continue; }
+          if (c === '\\') { esc = true; continue; }
+          if (c === '"') inStr = false;
+          continue;
+        }
+        if (c === '"') { inStr = true; continue; }
+        if (c === '{' || c === '[') depth++;
+        else if (c === '}' || c === ']') { depth--; if (depth === 0) { i++; closed = true; break; } }
+      }
+      if (!closed) throw new Error('JSON 括号不匹配');
+      values.push(s.slice(start, i));
+    } else if (s[i] === '"') {
+      i++;
+      let esc = false;
+      for (; i < n; i++) {
+        const c = s[i];
+        if (esc) { esc = false; continue; }
+        if (c === '\\') { esc = true; continue; }
+        if (c === '"') { i++; break; }
+      }
+      values.push(s.slice(start, i));
+    } else {
+      while (i < n && !/[\s,\[\]{}]/.test(s[i])) i++;
+      const tok = s.slice(start, i).trim().replace(/,$/, '');
+      if (!tok) { i++; continue; }
+      values.push(tok);
+    }
+    skipWs();
+    if (s[i] === ',') i++;
+  }
+  return values;
+}
+function parseJsonCard(raw, fallbackName) {
+  const values = splitJsonValues(raw);
+  if (!values.length) throw new Error('JSON 没有可用字段');
+  const cards = [];
+  let lastErr = null;
+  for (const value of values) {
+    try {
+      const parsed = JSON.parse(value);
+      cards.push(...parseCardObject(parsed, fallbackName));
+    } catch (e) { lastErr = e; }
+  }
+  const final = finalizeCards(cards, fallbackName);
+  if (!final.length) throw new Error(lastErr ? ('JSON 解析失败：' + lastErr.message) : 'JSON 没有可用字段');
+  return final;
 }
 // ---- XML 角色卡：<character>/<card>/任意自定义标签，属性、CDATA、嵌套、实体都能吃 ----
 const XML_ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0' };
@@ -600,16 +872,13 @@ function xmlLooseBlocks(node) {
   }
   return out;
 }
-function parseXmlCard(raw, fallbackName) {
-  const doc = xmlParse(raw);
-  const nodes = [];
-  xmlWalk(doc, (n) => nodes.push(n));
-  if (!nodes.length) throw new Error('XML 没有可用标签');
+function parseXmlRoot(root, fallbackName) {
+  const nodes = [root];
+  xmlWalk(root, (n) => nodes.push(n));
   const known = new Map();
   const greetings = [];
   let attrName = '';
-  const rootEl = (doc.children || []).find(c => c.tag !== '#text');
-  if (rootEl && rootEl.attrs) attrName = String(rootEl.attrs.name || rootEl.attrs.char_name || rootEl.attrs.title || '').trim();
+  if (root && root.attrs) attrName = String(root.attrs.name || root.attrs.char_name || root.attrs.title || '').trim();
   for (const n of nodes) {
     if (!attrName && n.attrs && XML_IGNORE.has(n.tag)) {
       const a = String(n.attrs.name || n.attrs.char_name || n.attrs.title || '').trim();
@@ -641,13 +910,10 @@ function parseXmlCard(raw, fallbackName) {
       }
     }
   }
-  const nm = String(known.get('name') || attrName || String(fallbackName || '').trim() || '未命名').trim().slice(0, 60);
+  const nm = normalizeCardName(known.get('name') || attrName || fallbackName, fallbackName);
   if (known.size === 0) {
-    let blocks = xmlLooseBlocks(doc);
-    if (blocks.length === 1 && blocks[0].hasChildEl) {
-      const only = (doc.children || []).find(c => c.tag !== '#text');
-      if (only) blocks = xmlLooseBlocks(only);
-    }
+    let blocks = xmlLooseBlocks(root);
+    if (blocks.length === 1 && blocks[0].hasChildEl) blocks = xmlLooseBlocks(root);
     const lines = ['你的名字是「' + nm + '」。'];
     for (const b of blocks) lines.push('【' + b.tag + '】\n' + b.value.trim());
     const loose = lines.join('\n\n').trim();
@@ -685,62 +951,108 @@ function parseXmlCard(raw, fallbackName) {
   if (text === '你的名字是「' + nm + '」。') throw new Error('XML 没有可用字段');
   return [{ name: nm, text }];
 }
+function parseXmlCard(raw, fallbackName) {
+  const doc = xmlParse(raw);
+  const top = (doc.children || []).filter(c => c.tag !== '#text');
+  if (!top.length) throw new Error('XML 没有可用标签');
+  const CARD_TAGS = new Set(['character', 'card', 'character_card', 'charactercard', 'chara_card_v2', 'chara_card_v3', '角色卡', '角色', 'item', 'entry']);
+  let roots = top;
+  if (top.length === 1) {
+    const wrapper = top[0];
+    const kids = (wrapper.children || []).filter(c => c.tag !== '#text');
+    const looksCard = (n) => CARD_TAGS.has(String(n.tag || '').split(':').pop().toLowerCase()) || (n.attrs && (n.attrs.name || n.attrs.description || n.attrs.char_name));
+    roots = (kids.length > 1 && kids.every(looksCard)) ? kids : [wrapper];
+  }
+  const cards = [];
+  for (let i = 0; i < roots.length; i++) {
+    const fb = roots.length > 1 && fallbackName ? fallbackName + ' #' + (i + 1) : fallbackName;
+    try { cards.push(...parseXmlRoot(roots[i], fb)); } catch (e) { log('xml card skip', e.message); }
+  }
+  const final = finalizeCards(cards, fallbackName);
+  if (!final.length) throw new Error('XML 内容为空');
+  return final;
+}
+function isZipMagic(buf) {
+  return Buffer.isBuffer(buf) && buf.length >= 4 && buf[0] === 0x50 && buf[1] === 0x4b &&
+    (buf[2] === 0x03 || buf[2] === 0x05 || buf[2] === 0x07) && (buf[3] === 0x04 || buf[3] === 0x06 || buf[3] === 0x08);
+}
+function isPngMagic(buf) {
+  return Buffer.isBuffer(buf) && buf.length >= 8 && buf.subarray(0, 8).toString('hex') === '89504e470d0a1a0a';
+}
 export function importBuffer(fname, buffer) {
   const label = fname || 'card.txt';
-  const ext = path.extname(label).toLowerCase();
-  const base = path.basename(label, ext).trim() || '未命名';
-  if (ext === '.zip') {
-    const tmp = path.join(os.tmpdir(), 'dshcard-zip-' + process.pid + '-' + Date.now() + '.zip');
-    fs.writeFileSync(tmp, buffer);
-    try { return importZip(tmp); } finally { try { fs.rmSync(tmp, { force: true }); } catch {} }
-  }
-  // 交给统一的格式识别，扩展名只作为嗅探提示，不再是白名单门槛。
-  return importRaw(label, buffer) || [];
+  const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
+  if (isZipMagic(buf)) return importZipBuffer(buf, label);
+  return importRaw(label, buf) || [];
 }
 // ---- 万能格式识别：按内容嗅探，不认扩展名 ----
-// 用户拿到的卡来源五花八门（酒馆导出的 png、yaml、jsonl、裸 html、没有后缀的文本），
-// 一律先看内容再决定用哪个解析器，避免「明明能读却说类型不支持」。
 function sniffKind(text, ext) {
-  const head = String(text || '').trimStart().slice(0, 400);
-  if (ext === '.jsonl' || ext === '.ndjson') return 'jsonl';
-  if (head.startsWith('{') || head.startsWith('[')) return 'json';
-  if (head.startsWith('<')) return 'xml';
-  if (/^---\s*$/m.test(head) || /^[A-Za-z_][\w-]*\s*:\s/m.test(head)) return 'yaml';
+  const head = String(text || '').replace(/^\uFEFF/, '').trimStart();
+  if (!head) return 'text';
+  if (ext === '.jsonl' || ext === '.ndjson') {
+    const firstLine = head.split(/\r?\n/).find(l => l.trim()) || '';
+    if (firstLine.trim().startsWith('{') || firstLine.trim().startsWith('[')) return 'jsonl';
+  }
+  if (head.startsWith('{') || head.startsWith('[')) {
+    try {
+      const vals = splitJsonValues(head);
+      if (vals.length && vals.every(v => { try { JSON.parse(v); return true; } catch { return false; } })) return 'json';
+    } catch {}
+    if (ext === '.json' || ext === '.jsonl') return 'json';
+    return 'text';
+  }
+  if (head.startsWith('<')) {
+    const afterComment = head.startsWith('<!--') ? head.replace(/^<!--[\s\S]*?-->\s*/, '') : head;
+    if (/^<!doctype\s+html|^<html\b/i.test(afterComment)) return 'html';
+    if (/^<\?xml\b|^<\/?[A-Za-z_\u00c0-\uFFFF][^\s<>]*/.test(afterComment)) return 'xml';
+  }
   if (ext === '.yaml' || ext === '.yml') return 'yaml';
+  if (/^---\s*\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)\s*(?:\r?\n|$)/.test(head)) return 'yaml';
+  const lines = head.split(/\r?\n/).slice(0, 30);
+  const fieldRe = /^\s*(name|char_name|character_name|description|personality|scenario|first_mes|mes_example|system_prompt|char_persona|world_scenario|char_greeting|example_dialogue|alternate_greetings|角色名|角色名称|姓名|名字|名称|设定|描述|人设|性格|场景|开场白|示例对话|指令|世界观|世界设定)\s*[:：]/i;
+  if (lines.filter(l => fieldRe.test(l)).length >= 2) return 'yaml';
   return 'text';
 }
-// PNG/WebP 里的酒馆卡：tEXt/iTXt 块 key 是 chara / ccv3 / character，值是 base64(JSON)。
+// PNG 里的酒馆卡：tEXt/iTXt/zTXt 块 key 是 chara / ccv3 / character，值是 base64(JSON)。
 function readPngCard(buffer) {
   const out = [];
   try {
-    if (buffer.length < 16) return out;
-    const sig = buffer.subarray(0, 8).toString('hex');
-    const isPng = sig === '89504e470d0a1a0a';
-    if (!isPng) return out;
+    if (!isPngMagic(buffer)) return out;
     let off = 8;
     while (off + 8 <= buffer.length) {
       const len = buffer.readUInt32BE(off);
       const type = buffer.subarray(off + 4, off + 8).toString('latin1');
       const dataStart = off + 8;
       const dataEnd = dataStart + len;
-      if (dataEnd > buffer.length) break;
-      if (type === 'tEXt' || type === 'iTXt') {
+      if (dataEnd + 4 > buffer.length) break;
+      if (type === 'tEXt' || type === 'iTXt' || type === 'zTXt') {
         const chunk = buffer.subarray(dataStart, dataEnd);
         const zero = chunk.indexOf(0);
         if (zero > 0) {
           const key = chunk.subarray(0, zero).toString('latin1').toLowerCase();
           if (/^(chara|ccv3|character|card|charcard)$/.test(key)) {
-            let body = chunk.subarray(zero + 1);
-            // iTXt 还有压缩标志/语言/原语言三段，同样以 0 分隔。
-            if (type === 'iTXt') {
-              for (let i = 0; i < 2 && body.length; i++) { const z = body.indexOf(0); if (z < 0) break; body = body.subarray(z + 1); }
-            }
-            const raw = body.toString('utf8').trim();
+            let raw = '';
+            try {
+              if (type === 'tEXt') raw = chunk.subarray(zero + 1).toString('utf8').trim();
+              else if (type === 'zTXt') {
+                const method = chunk[zero + 1];
+                const body = chunk.subarray(zero + 2);
+                raw = (method === 0 ? zlib.inflateSync(body) : Buffer.alloc(0)).toString('utf8').trim();
+              } else {
+                let p = zero + 1;
+                const flag = chunk[p]; p += 2;
+                let z = chunk.indexOf(0, p); if (z < 0) z = chunk.length; p = Math.min(z + 1, chunk.length);
+                z = chunk.indexOf(0, p); if (z < 0) z = chunk.length; p = Math.min(z + 1, chunk.length);
+                let body = chunk.subarray(p);
+                if (flag === 1) body = zlib.inflateSync(body);
+                raw = body.toString('utf8').trim();
+              }
+            } catch { raw = ''; }
             let json = raw;
-            if (!raw.startsWith('{') && !raw.startsWith('[')) {
-              try { json = Buffer.from(raw, 'base64').toString('utf8'); } catch {}
+            if (raw && !raw.startsWith('{') && !raw.startsWith('[')) {
+              try { json = Buffer.from(raw.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8').trim(); } catch {}
             }
-            if (json.trim().startsWith('{') || json.trim().startsWith('[')) out.push(json);
+            if (json.startsWith('{') || json.startsWith('[')) out.push(json);
           }
         }
       }
@@ -752,6 +1064,7 @@ function readPngCard(buffer) {
 }
 const nodeRequire = createRequire(import.meta.url);
 function loadYamlLib() {
+  if (process.env.DSHCARD_YAML_FALLBACK === '1') return null;
   for (const id of ['yaml', 'js-yaml']) {
     for (const base of [import.meta.url, '/opt/dsh/node_modules/', '/opt/dsh-go/bundled/node_modules/']) {
       try { return nodeRequire(id.startsWith('.') ? id : nodeRequire.resolve(id, { paths: [base] })); } catch {}
@@ -760,78 +1073,336 @@ function loadYamlLib() {
   }
   return null;
 }
-function parseYamlCard(text, fallbackName) {
-  let doc = null;
-  try {
-    const lib = loadYamlLib();
-    doc = lib ? (typeof lib.parse === 'function' ? lib.parse(text) : (lib.default && lib.default.parse ? lib.default.parse(text) : null)) : null;
-  } catch {}
-  if (!doc) {
-    const flat = {};
-    for (const line of String(text).split(/\r?\n/)) {
-      const m = line.match(/^([A-Za-z_][\w-]*|'[^']*'|"[^"]*")\s*:\s*(.*)$/);
-      if (!m) continue;
-      let v = m[2].trim();
-      if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
-      if (!v || v === '|' || v === '>') continue;
-      flat[m[1].replace(/^['"]|['"]$/g, '')] = v;
-    }
-    doc = Object.keys(flat).length ? flat : null;
+function parseYamlFallback(text) {
+  const docs = [];
+  let cur = [];
+  const pushDoc = () => { if (cur.some(l => l.trim() && !/^\s*#/.test(l))) docs.push(cur); cur = []; };
+  for (const line of String(text).replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    if (/^---\s*$/.test(line)) { pushDoc(); continue; }
+    if (/^\.\.\.\s*$/.test(line)) { pushDoc(); continue; }
+    cur.push(line);
   }
-  if (!doc || typeof doc !== 'object') throw new Error('YAML 没有可用字段');
-  return parseJsonCard(JSON.stringify(doc));
+  pushDoc();
+  const results = [];
+  for (const lines of docs) {
+    let idx = 0;
+    const peek = () => { while (idx < lines.length && (!lines[idx].trim() || /^\s*#/.test(lines[idx]))) idx++; return idx < lines.length ? lines[idx] : null; };
+    const indentOf = (l) => l.match(/^ */)[0].length;
+    const scalar = (raw) => {
+      const s = String(raw == null ? '' : raw).trim();
+      if (!s) return '';
+      if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) return s.slice(1, -1);
+      if (s.startsWith('[') && s.endsWith(']')) {
+        const inner = s.slice(1, -1).trim();
+        if (!inner) return [];
+        try { return JSON.parse(s); } catch {}
+        return inner.split(',').map(x => scalar(x));
+      }
+      if (s.startsWith('{') && s.endsWith('}')) {
+        try { return JSON.parse(s); } catch {}
+        const obj = {};
+        for (const part of s.slice(1, -1).split(',')) {
+          const m = part.match(/^\s*([^:]+?)\s*:\s*(.*)$/);
+          if (m) obj[scalar(m[1])] = scalar(m[2]);
+        }
+        return obj;
+      }
+      if (s === 'true') return true;
+      if (s === 'false') return false;
+      if (s === 'null' || s === '~') return null;
+      return s;
+    };
+    const parseBlockScalar = (baseIndent, folded) => {
+      const out = [];
+      while (idx < lines.length) {
+        const line = lines[idx];
+        if (line.trim() && indentOf(line) <= baseIndent) break;
+        out.push(line.slice(Math.min(line.length, baseIndent + 2)));
+        idx++;
+      }
+      while (out.length && !out[out.length - 1].trim()) out.pop();
+      return folded ? out.join(' ').trim() : out.join('\n');
+    };
+    const parseNode = (minIndent) => {
+      const line = peek();
+      if (line === null) return null;
+      const ind = indentOf(line);
+      if (ind < minIndent) return null;
+      if (/^\s*-(\s|$)/.test(line)) return parseList(ind);
+      return parseMap(ind);
+    };
+    const parseMap = (indent) => {
+      const obj = {};
+      while (true) {
+        const line = peek();
+        if (line === null) break;
+        const ind = indentOf(line);
+        if (ind < indent) break;
+        if (ind > indent) { idx++; continue; }
+        if (/^\s*-(\s|$)/.test(line)) break;
+        const t = line.trim();
+        const m = t.match(/^((?:"[^"]*")|(?:'[^']*')|[^:]+?)\s*:\s*(.*)$/);
+        if (!m) { idx++; continue; }
+        const key = String(scalar(m[1]));
+        const rest = m[2];
+        idx++;
+        if (/^[|>][-+]?$/.test(rest.trim())) {
+          obj[key] = parseBlockScalar(indent, rest.trim().startsWith('>'));
+        } else if (!rest.trim()) {
+          const next = peek();
+          if (next !== null && indentOf(next) > indent) obj[key] = parseNode(indent + 1);
+          else obj[key] = '';
+        } else {
+          obj[key] = scalar(rest);
+        }
+      }
+      return obj;
+    };
+    const parseList = (indent) => {
+      const arr = [];
+      while (true) {
+        const line = peek();
+        if (line === null) break;
+        const ind = indentOf(line);
+        if (ind < indent) break;
+        if (ind !== indent || !/^\s*-(\s|$)/.test(line)) break;
+        const t = line.replace(/^\s*-\s?/, '');
+        idx++;
+        if (!t.trim()) {
+          const next = peek();
+          arr.push(next !== null && indentOf(next) > indent ? parseNode(indent + 1) : '');
+          continue;
+        }
+        const kv = t.match(/^([^:]+?)\s*:\s*(.*)$/);
+        if (kv) {
+          const obj = {};
+          const key = String(scalar(kv[1]));
+          const rest = kv[2];
+          if (/^[|>][-+]?$/.test(rest.trim())) obj[key] = parseBlockScalar(indent, rest.trim().startsWith('>'));
+          else if (!rest.trim()) {
+            const next = peek();
+            obj[key] = next !== null && indentOf(next) > indent ? parseNode(indent + 1) : '';
+          } else obj[key] = scalar(rest);
+          const nxt = peek();
+          if (nxt !== null && indentOf(nxt) > indent && !/^\s*-(\s|$)/.test(nxt)) {
+            const sub = parseMap(indentOf(nxt));
+            if (sub && typeof sub === 'object' && !Array.isArray(sub)) Object.assign(obj, sub);
+          }
+          arr.push(obj);
+        } else {
+          arr.push(scalar(t));
+        }
+      }
+      return arr;
+    };
+    const value = parseNode(0);
+    if (value !== null && value !== undefined) results.push(value);
+  }
+  return results;
+}
+function parseYamlDocs(text) {
+  const lib = loadYamlLib();
+  const docs = [];
+  if (lib) {
+    try {
+      if (typeof lib.parseAllDocuments === 'function') {
+        for (const doc of lib.parseAllDocuments(text)) {
+          try { const v = typeof doc?.toJS === 'function' ? doc.toJS() : doc; if (v !== undefined) docs.push(v); } catch {}
+        }
+      } else if (typeof lib.loadAll === 'function') docs.push(...lib.loadAll(text));
+      else if (typeof lib.parse === 'function') docs.push(lib.parse(text));
+      else if (lib.default && typeof lib.default.parse === 'function') docs.push(lib.default.parse(text));
+    } catch (e) { log('yaml parse failed', e.message); }
+  }
+  if (!docs.length) {
+    try { docs.push(...parseYamlFallback(text)); } catch {}
+  }
+  return docs.filter(v => v !== undefined && v !== null);
+}
+function parseYamlCard(text, fallbackName) {
+  const docs = parseYamlDocs(text);
+  const cards = [];
+  for (const doc of docs) {
+    try { cards.push(...parseCardObject(doc, fallbackName)); } catch (e) { log('yaml card skip', e.message); }
+  }
+  const final = finalizeCards(cards, fallbackName);
+  if (!final.length) throw new Error('YAML 没有可用字段');
+  return final;
+}
+function parseFrontmatter(text, fallbackName) {
+  const src = String(text || '').replace(/^\uFEFF/, '');
+  const m = /^---\s*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)\s*(?:\r?\n|$)/.exec(src);
+  if (!m) return null;
+  const body = src.slice(m[0].length).trim();
+  if (/^---\s*(\r?\n|$)/.test(body)) return null;
+  const docs = parseYamlDocs(m[1]);
+  const cards = [];
+  for (const doc of docs) {
+    if (!isPlainObject(doc)) continue;
+    const fields = collectCardFields(doc);
+    if (fields.size) {
+      const parsed = parseCardObject(doc, fallbackName);
+      for (const card of parsed) {
+        if (body && !card.text.includes(body)) card.text += '\n\n【正文】\n' + body;
+        cards.push(card);
+      }
+      if (!parsed.length && body) cards.push({ name: normalizeCardName(doc.name || doc.title || '', fallbackName), text: body });
+    } else if (body) {
+      cards.push({ name: normalizeCardName(doc.name || doc.title || '', fallbackName), text: body });
+    }
+  }
+  return cards.length ? finalizeCards(cards, fallbackName) : null;
+}
+function htmlToText(raw) {
+  let s = String(raw || '');
+  s = s.replace(/<head\b[\s\S]*?<\/head>/gi, ' ').replace(/<script\b[\s\S]*?<\/script>/gi, ' ').replace(/<style\b[\s\S]*?<\/style>/gi, ' ');
+  s = s.replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|li|h[1-6]|tr|section|article|pre|blockquote)>/gi, '\n');
+  s = s.replace(/<[^>]+>/g, ' ');
+  return xmlUnescape(s).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 function importFile(file) { return importRaw(path.basename(file), fs.readFileSync(file)); }
-function importRaw(base, raw) {
+function importRaw(base, raw, options = {}) {
   const ext = path.extname(base).toLowerCase();
   const label = path.basename(base, ext).trim() || '未命名';
-  // 图片卡按魔数识别，扩展名写成 .png/.webp 或干脆没有后缀都一样处理。
-  const isPngMagic = raw.length > 8 && raw.subarray(0, 8).toString('hex') === '89504e470d0a1a0a';
-  if (isPngMagic || ['.png', '.webp', '.apng'].includes(ext)) {
-    const found = readPngCard(raw);
+  const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+  if (isZipMagic(buf)) return importZipBuffer(buf, base, options);
+  if (isPngMagic(buf)) {
+    const found = readPngCard(buf);
     if (!found.length) throw new Error('图片里没有角色卡数据（需要酒馆导出的 chara/ccv3 元数据）');
     const out = [];
-    for (const json of found) { try { out.push(...parseJsonCard(json)); } catch {} }
-    if (!out.length) throw new Error('图片里的卡数据解析失败');
-    return out;
+    for (const json of found) { try { out.push(...parseJsonCard(json, label)); } catch (e) { log('png card skip', e.message); } }
+    const final = finalizeCards(out, label);
+    if (!final.length) throw new Error('图片里的卡数据解析失败');
+    return final;
   }
-  const text = raw.toString('utf8').replace(/^\uFEFF/, '');
-  const kind = sniffKind(text, ext);
-  if (kind === 'jsonl') {
-    const out = [];
-    for (const line of text.split(/\r?\n/)) {
-      const t = line.trim();
-      if (!t) continue;
-      try { out.push(...parseJsonCard(t)); } catch {}
-    }
-    if (!out.length) throw new Error('JSONL 没有可用行');
-    return out;
-  }
-  if (kind === 'json') return parseJsonCard(text);
-  if (kind === 'xml') return parseXmlCard(text, label);
-  if (kind === 'yaml') return parseYamlCard(text, label);
+  let text;
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) text = buf.subarray(2).toString('utf16le');
+  else if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
+    const sw = Buffer.from(buf.subarray(2));
+    for (let i = 0; i + 1 < sw.length; i += 2) { const t = sw[i]; sw[i] = sw[i + 1]; sw[i + 1] = t; }
+    text = sw.toString('utf16le');
+  } else text = buf.toString('utf8').replace(/^\uFEFF/, '');
   if (!text.trim()) throw new Error('内容为空');
-  return [{ name: label, text: text.trim() }];
-}
-function importZip(file) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dshcard-'));
-  try { execFileSync('unzip', ['-o', '-q', file, '-d', tmp], { stdio: 'ignore' }); }
-  catch (e) { fs.rmSync(tmp, { recursive: true, force: true }); throw new Error('解压失败：' + e.message); }
-  const out = [];
-  const walk = (dir) => {
-    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-      const p2 = path.join(dir, e.name);
-      if (e.isDirectory()) { walk(p2); continue; }
-      const ext = path.extname(e.name).toLowerCase();
-      if (['.zip', '.js', '.ts', '.map', '.lock', '.log'].includes(ext)) continue;
-      if (/说明|readme/i.test(e.name)) continue;
-      try { out.push(...importFile(p2)); } catch (err) { log('zip entry skip', e.name, err.message); }
+  const badChars = (text.match(/\uFFFD/g) || []).length;
+  if (text.includes('\u0000') || badChars > Math.max(8, text.length * 0.05)) throw new Error('无法识别的二进制格式');
+  const kind = sniffKind(text, ext);
+  if (kind === 'jsonl' || kind === 'json') return parseJsonCard(text, label);
+  if (kind === 'xml') return parseXmlCard(text, label);
+  if (kind === 'html') {
+    const body = htmlToText(text);
+    if (!body) throw new Error('HTML 内容为空');
+    const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(text);
+    const title = titleMatch ? xmlUnescape(titleMatch[1].replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim() : '';
+    return finalizeCards([{ name: title || label, text: body }], label);
+  }
+  if (kind === 'yaml') {
+    if (ext !== '.yaml' && ext !== '.yml') {
+      const fm = parseFrontmatter(text, label);
+      if (fm) return fm;
     }
-  };
-  walk(tmp);
-  fs.rmSync(tmp, { recursive: true, force: true });
-  return out;
+    return parseYamlCard(text, label);
+  }
+  return finalizeCards([{ name: label, text: text.trim() }], label);
 }
+const ZIP_MAX_ENTRIES = 2000;
+const ZIP_MAX_ENTRY_BYTES = 64 * 1024 * 1024;
+const ZIP_MAX_TOTAL_BYTES = 256 * 1024 * 1024;
+const ZIP_MAX_DEPTH = 3;
+function zipDirectory(buf) {
+  if (buf.length < 22) throw new Error('不是有效的 ZIP 文件');
+  let eocd = -1;
+  const min = Math.max(0, buf.length - 0xFFFF - 22);
+  for (let i = buf.length - 22; i >= min; i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new Error('不是有效的 ZIP 文件');
+  const count = buf.readUInt16LE(eocd + 10);
+  const cdSize = buf.readUInt32LE(eocd + 12);
+  const cdOffset = buf.readUInt32LE(eocd + 16);
+  if (cdOffset + cdSize > buf.length) throw new Error('ZIP 目录损坏');
+  const entries = [];
+  let p = cdOffset;
+  for (let i = 0; i < count && entries.length < ZIP_MAX_ENTRIES; i++) {
+    if (p + 46 > buf.length || buf.readUInt32LE(p) !== 0x02014b50) throw new Error('ZIP 中央目录损坏');
+    const flags = buf.readUInt16LE(p + 8);
+    const method = buf.readUInt16LE(p + 10);
+    let csize = buf.readUInt32LE(p + 20);
+    let usize = buf.readUInt32LE(p + 24);
+    const nameLen = buf.readUInt16LE(p + 28);
+    const extraLen = buf.readUInt16LE(p + 30);
+    const commentLen = buf.readUInt16LE(p + 32);
+    let lho = buf.readUInt32LE(p + 42);
+    const nameBuf = buf.subarray(p + 46, p + 46 + nameLen);
+    let name = nameBuf.toString('utf8');
+    if (!(flags & 0x800) && name.includes('\uFFFD')) name = nameBuf.toString('latin1');
+    const extraStart = p + 46 + nameLen;
+    const extraEnd = extraStart + extraLen;
+    if (csize === 0xFFFFFFFF || usize === 0xFFFFFFFF || lho === 0xFFFFFFFF) {
+      let ep = extraStart;
+      while (ep + 4 <= extraEnd) {
+        const id = buf.readUInt16LE(ep);
+        const sz = buf.readUInt16LE(ep + 2);
+        if (id === 0x0001) {
+          let q = ep + 4;
+          if (usize === 0xFFFFFFFF && q + 8 <= ep + 4 + sz) { usize = Number(buf.readBigUInt64LE(q)); q += 8; }
+          if (csize === 0xFFFFFFFF && q + 8 <= ep + 4 + sz) { csize = Number(buf.readBigUInt64LE(q)); q += 8; }
+          if (lho === 0xFFFFFFFF && q + 8 <= ep + 4 + sz) { lho = Number(buf.readBigUInt64LE(q)); q += 8; }
+          break;
+        }
+        ep += 4 + sz;
+      }
+    }
+    entries.push({ name, flags, method, csize, usize, lho });
+    p += 46 + nameLen + extraLen + commentLen;
+  }
+  return entries;
+}
+function zipRead(buf, entry) {
+  const p = entry.lho;
+  if (p + 30 > buf.length || buf.readUInt32LE(p) !== 0x04034b50) throw new Error('ZIP 条目头损坏');
+  const nameLen = buf.readUInt16LE(p + 26);
+  const extraLen = buf.readUInt16LE(p + 28);
+  const start = p + 30 + nameLen + extraLen;
+  if (start + entry.csize > buf.length) throw new Error('ZIP 数据截断');
+  const data = buf.subarray(start, start + entry.csize);
+  if (entry.method === 0) return Buffer.from(data);
+  if (entry.method === 8) {
+    if (entry.usize > ZIP_MAX_ENTRY_BYTES) throw new Error('ZIP 条目过大');
+    return zlib.inflateRawSync(data, { maxOutputLength: ZIP_MAX_ENTRY_BYTES });
+  }
+  throw new Error('不支持的压缩方式 ' + entry.method);
+}
+function importZipBuffer(buf, label = 'archive.zip', options = {}) {
+  const depth = options.depth || 0;
+  const budget = options.budget || { bytes: 0 };
+  if (depth > ZIP_MAX_DEPTH) throw new Error('ZIP 嵌套层数过深');
+  const entries = zipDirectory(buf);
+  const out = [];
+  for (const entry of entries) {
+    const name = String(entry.name || '').replace(/\\/g, '/');
+    if (!name || name.endsWith('/')) continue;
+    const baseName = name.split('/').pop() || name;
+    if (name.startsWith('__MACOSX/') || baseName.startsWith('.') || /^(Thumbs\.db|desktop\.ini)$/i.test(baseName)) continue;
+    const ext = path.extname(baseName).toLowerCase();
+    if (['.js', '.ts', '.map', '.lock', '.log'].includes(ext)) continue;
+    if (/^(说明|readme|read[\s_-]*me)/i.test(baseName)) continue;
+    try {
+      if (entry.csize > ZIP_MAX_ENTRY_BYTES) { log('zip entry too large', baseName); continue; }
+      const data = zipRead(buf, entry);
+      if (budget.bytes + data.length > ZIP_MAX_TOTAL_BYTES) { log('zip total size limit', baseName); break; }
+      budget.bytes += data.length;
+      if (ext === '.zip' || isZipMagic(data)) {
+        out.push(...importZipBuffer(data, baseName, { depth: depth + 1, budget }));
+      } else {
+        out.push(...importRaw(baseName, data, { depth, budget }));
+      }
+    } catch (e) { log('zip entry skip', baseName, e.message); }
+  }
+  const final = finalizeCards(out, path.basename(label, path.extname(label)) || label);
+  if (!final.length) throw new Error('ZIP 里没有可识别的角色卡');
+  return final;
+}
+function importZip(file) { return importZipBuffer(fs.readFileSync(file), path.basename(file)); }
 function storeCards(cards) {
   for (const card of cards) write(path.join(CARDS, safeName(card.name) + '.txt'), card.text);
 }
@@ -1366,7 +1937,7 @@ export function tick() {
       const file = path.join(INBOX, entry.name);
       const base = entry.name;
       if (base.startsWith('_') || base === 'status.txt') continue;
-      if (/说明|readme|read\s*me/i.test(base)) continue;
+      if (/^(说明|readme|read[\s_-]*me)/i.test(base)) continue;
       const ext = path.extname(base).toLowerCase();
       // 收件目录也不再卡死扩展名：图片走 PNG 解析，其余交给内容嗅探。
       if (['.js', '.ts', '.map', '.lock', '.log', '.part', '.tmp'].includes(ext)) continue;
@@ -1379,7 +1950,7 @@ export function tick() {
       const hash = crypto.createHash('sha1').update(data).digest('hex');
       if (state.imported[base] === hash) continue;
       try {
-        imported.push(...(ext === '.zip' ? importZip(file) : importFile(file)));
+        imported.push(...(importFile(file)));
         state.imported[base] = hash;
       } catch (e) { log('import failed', base, e.message); }
     }
@@ -1399,8 +1970,9 @@ export function tick() {
 
     const useFile = path.join(INBOX, '_use.txt');
     if (fs.existsSync(useFile)) {
-      const want = (read(useFile) || '').trim();
+      const wantRaw = (read(useFile) || '').replace(/^\uFEFF/, '').trim();
       fs.rmSync(useFile, { force: true });
+      const want = resolveCardName(state, wantRaw) || wantRaw;
       const text = read(cardFile(want));
       if (text && state.active !== want) {
         state.active = want;
@@ -1428,39 +2000,49 @@ export function tick() {
 }
 
 // ---- 命令 ----
+
 export function addToLibrary(cards) {
   const state = fs.existsSync(STATE) ? JSON.parse(fs.readFileSync(STATE, 'utf8')) : {};
   if (!state || typeof state !== 'object' || Array.isArray(state)) throw new Error('卡库状态异常');
   state.cards ??= {};
   if (typeof state.cards !== 'object' || Array.isArray(state.cards)) throw new Error('卡库索引异常');
+  const list = finalizeCards(cards, '未命名');
   const names = [];
-  let skipped = 0;
+  let updated = 0;
+  let skipped = (Array.isArray(cards) ? cards : []).filter(c => !c || !String(c?.text ?? '').trim() || RESERVED_CARD_NAMES.has(String(c?.name ?? '').trim())).length;
   fs.mkdirSync(CARDS, { recursive: true });
-  for (const card of cards) {
-    const name = String(card?.name || '').trim();
-    if (!name || !card.text?.trim() || name === '__proto__' || name === state.active || Object.hasOwn(state.cards, name)) {
-      skipped++;
-      continue;
-    }
+  for (const card of list) {
+    const name = card.name;
+    if (!name || !card.text || RESERVED_CARD_NAMES.has(name)) { skipped++; continue; }
     try {
-      fs.writeFileSync(cardFile(name), card.text, { flag: 'wx' });
-    } catch (err) {
-      if (err.code !== 'EEXIST') throw err;
-      skipped++;
-      continue;
-    }
+      write(cardFile(name), card.text);
+    } catch (e) { skipped++; log('library write fail', name, e.message); continue; }
+    const existed = Object.hasOwn(state.cards, name);
     state.cards[name] = { chars: [...card.text].length, at: Date.now() };
     names.push(name);
-    saveState(state);
+    if (existed) updated++;
   }
-  return { names, skipped };
+  if (names.length) {
+    state.revision = (state.revision || 0) + 1;
+    saveState(state);
+    if (state.active && names.includes(state.active)) {
+      const text = read(cardFile(state.active));
+      if (text) {
+        try {
+          const ch = applyCard({ name: state.active, text });
+          status(state, 'applied', { name: state.active, text }, ch);
+        } catch (e) { log('reapply active fail', e.message); }
+      }
+    }
+  }
+  return { names, updated, skipped };
 }
 
 export async function importCards(cards) {
   const state = loadState();
   state.cards = state.cards || {};
   state.imported = state.imported || {};
-  const list = (cards || []).filter(c => c && c.text && String(c.text).trim());
+  const list = finalizeCards(cards, '未命名');
   if (!list.length) return null;
   storeCards(list);
   for (const card of list) state.cards[card.name] = { chars: [...card.text].length, at: Date.now() };
@@ -1496,12 +2078,14 @@ function resolveCardName(state, want) {
   if (!raw) return '';
   const names = Object.keys(state.cards || {});
   if (names.includes(raw)) return raw;
+  const norm = (s) => String(s).replace(/\s+/g, ' ').trim().toLowerCase();
   const low = raw.toLowerCase();
-  const exact = names.find(n => n.toLowerCase() === low);
+  const nraw = norm(raw);
+  const exact = names.find(n => n.toLowerCase() === low) || names.find(n => norm(n) === nraw);
   if (exact) return exact;
-  const prefixed = names.filter(n => n.toLowerCase().startsWith(low));
+  const prefixed = names.filter(n => norm(n).startsWith(nraw));
   if (prefixed.length === 1) return prefixed[0];
-  const contained = names.filter(n => n.toLowerCase().includes(low));
+  const contained = names.filter(n => norm(n).includes(nraw));
   if (contained.length === 1) return contained[0];
   return '';
 }
@@ -1557,12 +2141,13 @@ export async function handleCommand(raw) {
       if (stat.isDirectory()) {
         for (const e of fs.readdirSync(target)) {
           const f = path.join(target, e);
-          try { imported.push(...(e.toLowerCase().endsWith('.zip') ? importZip(f) : (importFile(f) || []))); } catch {}
+          try { imported.push(...(importFile(f) || [])); } catch {}
         }
       } else {
-        imported = target.toLowerCase().endsWith('.zip') ? importZip(target) : importFile(target);
+        imported = importFile(target);
       }
     } catch (e) { return '导入失败：' + e.message; }
+    imported = finalizeCards(imported, path.basename(target, path.extname(target)) || '未命名');
     if (!imported.length) return '没有可导入的文件。';
     storeCards(imported);
     for (const card of imported) state.cards[card.name] = { chars: [...card.text].length, at: Date.now() };
