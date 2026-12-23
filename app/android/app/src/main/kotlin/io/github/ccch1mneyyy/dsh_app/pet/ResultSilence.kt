@@ -69,16 +69,6 @@ object ResultSilence {
         sessionId != null && audible[sessionId]?.let { now - it < withinMs } == true
 
     /**
-     * Conversations whose result notification went out ringing, and when (uptime ms): the screen
-     * came on in the second her bubble waits for a next round, and the bubble that follows for
-     * that conversation has been rung for.
-     */
-    private val audible = ConcurrentHashMap<String, Long>()
-
-    fun rangFor(sessionId: String?, now: Long, withinMs: Long): Boolean =
-        sessionId != null && audible[sessionId]?.let { now - it < withinMs } == true
-
-    /**
      * Silences [builder] when [silenced]: how NotificationCompat's setSilent does it on every API
      * level — a group child that only lets its summary alert. (Channels own sound and vibration
      * from API 26, the minimum here, so the group rule is the whole switch.) [group] is the group
