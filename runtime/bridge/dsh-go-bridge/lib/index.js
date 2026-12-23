@@ -37,6 +37,10 @@ import { effectiveLimits } from "./native/limits.js";
 import { STREAM_PATH, createNativeRoutes } from "./native/routes.js";
 import { EXEC_HOST_CHANNEL_PATH } from './exec-hosts/channel.js';
 import { createExecHostRoutes } from './exec-hosts/routes.js';
+import { AGENTS_CHANNEL_PATH, AGENTS_ROOT, createAgentRoutes } from './agents/routes.js';
+import { mountAgentHost } from './agents/remote.js';
+import { mountHostTerminals } from './terminals/mount.js';
+import { createDshAsk } from './agents/dsh-ask.js';
 
 export const name = "dsh-go-bridge";
 
@@ -47,8 +51,9 @@ const GUARD_PROBE_TTL_MS = 10000;
 const VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 const CAPABILITIES = [
   "inventory", "occupancy", "native-ui", "native-stream", "native-media", "native-files",
+  "native-mentions", "native-fences", "native-hooks", "native-storage", "native-canvas", "native-attachments",
   "plugin-config", "session-deletion", "companion", "companion-prompt-context", "companion-recall", "companion-signals",
-  "speech", "exec-hosts",
+  "speech", "exec-hosts", "agent-backends",
 ];
 const ORIGINAL = Symbol.for("cordis.original");
 const GUARDED = Symbol.for("dsh-go.guarded");
@@ -348,10 +353,25 @@ export function apply(ctx, config) {
     }
   };
 
+  // External agent sessions: one hub for the bridge's lifetime, served over HTTP/WS and Remote.
+  // Its sessions and DSH's talk to each other (agents/peers.js); agent hosts elsewhere reach DSH through ask.json.
+  const ask = createDshAsk(() => ctx.get('sessionController'));
+  ctx.effect(() => () => ask.close(), 'dsh-go-bridge: ask_dsh');
   // Native plugin protocol: the service exists whenever the bridge runs (no cost without plugins).
-  const native = new NativeCore(ctx, effectiveLimits(options.native), VERSION);
+  const native = new NativeCore(ctx, effectiveLimits(options.native), VERSION, {
+    storageRoot: options.native?.storageRoot,
+  });
   ctx.effect(() => () => native.dispose(), "dsh-go-bridge: native core");
   ctx.provide("dshGo", native.service);
+  const agentHost = mountAgentHost(ctx, {
+    skips: agent => isCompanion(agent),
+    getPluginMcpServers: () => (typeof native.agentMcpServers === 'function' ? native.agentMcpServers() : []),
+    onSessionEvent: (info, event) => native.hooks.observeAgentEvent(info, event),
+  });
+  const hostTerminals = mountHostTerminals(ctx);
+  ctx.inject(['sessionController'], () => {
+    void ask.publish().catch(error => ctx.logger?.warn?.(`ask_dsh discovery unavailable (${error?.code ?? 'failed'})`));
+  });
   let companionRecall;
   const phoneOwnership = mountCompanionPhoneOwnership(ctx);
   const companionPrompt = createCompanionPromptContext({
@@ -373,6 +393,7 @@ export function apply(ctx, config) {
   const usage = createUsage();
   ctx.on('session/event', (session, event) => {
     usage.observe(event);
+    native.hooks.observeDshEvent(session, event);
     if (event.type === 'user/message') companionPrompt.commit(session, event.data, event.time);
     if (event.type === 'turn/end') companionPrompt.end(session);
   });
@@ -401,7 +422,7 @@ export function apply(ctx, config) {
     companionRecall.dispose();
     companionContexts.dispose();
   }, "dsh-go-bridge: companion recall");
-  ctx.on("internal/plugin", () => native.markDirty());
+  ctx.on("internal/plugin", () => { native.markDirty(); native.scheduleStorageGc(); });
   let pluginConfig;
   ctx.on("internal/status", (fiber) => { native.markDirty(); pluginConfig?.statusChanged(fiber); });
 
@@ -499,6 +520,7 @@ export function apply(ctx, config) {
 
     const nativeRoutes = createNativeRoutes(native, { beginUsage: usage.beginPlugin });
     const execHostRoutes = createExecHostRoutes(webCtx, { enabled: options.appExecHosts === true, send });
+    const agentRoutes = createAgentRoutes({ send, getHub: agentHost.getHub });
     let webDisposed = false;
     let pluginConfigPromise;
     let sessionDeletionPromise;
@@ -518,7 +540,14 @@ export function apply(ctx, config) {
       .then(({ createContextPolicy }) => createContextPolicy(webCtx, { readBody, send }))
       .catch((error) => { contextPolicyPromise = undefined; throw error; });
     const getSessionDeletion = () => sessionDeletionPromise ??= import("./session-deletion.js")
-      .then(({ createSessionDeletion }) => createSessionDeletion(webCtx, { readBody, send }))
+      .then(({ createSessionDeletion }) => createSessionDeletion(webCtx, {
+        readBody,
+        send,
+        onSessionDeleted: async (sessionId) => {
+          await agentHost.forgetDshSession(sessionId);
+          await native.storage.forgetSession(sessionId);
+        },
+      }))
       .catch((error) => { sessionDeletionPromise = undefined; throw error; });
     const getSpeechRoutes = () => speechRoutesPromise ??= import("./speech.js")
       .then(({ createSpeechRoutes }) => {
@@ -544,6 +573,18 @@ export function apply(ctx, config) {
     webCtx.effect(() => () => { companionRoutes?.dispose(); }, 'dsh-go-bridge: companion auxiliary requests');
     webCtx.effect(() => () => nativeRoutes.dispose(), "dsh-go-bridge: native routes");
     webCtx.effect(() => () => execHostRoutes.dispose(), 'dsh-go-bridge: execution host channel');
+    webCtx.effect(() => () => agentRoutes.dispose(), 'dsh-go-bridge: agent routes');
+    webCtx.effect(() => webCtx.webServer.registerUpgrade({
+      path: AGENTS_CHANNEL_PATH,
+      handler: (req, socket, head, peer) => {
+        const rejection = rejectionOf(webCtx, req, peer);
+        if (rejection !== undefined) {
+          socket.end(`HTTP/1.1 ${rejection} ${STATUS_CODES[rejection]}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+          return;
+        }
+        agentRoutes.upgrade(req, socket, head, requestAdmission(webCtx, req, peer)?.peer);
+      },
+    }), 'dsh-go-bridge: agent channel upgrade');
     webCtx.effect(() => webCtx.webServer.registerUpgrade({
       path: EXEC_HOST_CHANNEL_PATH,
       handler: (req, socket, head, peer) => {
@@ -573,6 +614,7 @@ export function apply(ctx, config) {
       const url = new URL(req.url ?? "/", "http://dsh-go.invalid");
       const path = url.pathname;
       if (execHostRoutes.handle(req, res, path)) return;
+      if ((path === AGENTS_ROOT || path.startsWith(`${AGENTS_ROOT}/`)) && await agentRoutes.handle(req, res, path, url)) return;
       if (path === `${PREFIX}/v1/usage/collect`) {
         if (req.method !== "POST") return send(res, 405);
         if (!["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress)) return send(res, 403);
@@ -609,7 +651,7 @@ export function apply(ctx, config) {
       if (path.startsWith(`${PREFIX}/v1/`) && await nativeRoutes.handle(req, res, path, url)) return;
       if (path === `${PREFIX}/v1/capabilities`) {
         if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, { error: { code: "method-not-allowed", message: "method not allowed" } });
-        return send(res, 200, { v: 1, bridge: VERSION, capabilities: CAPABILITIES });
+        return send(res, 200, { v: 1, bridge: VERSION, capabilities: hostTerminals.available() ? [...CAPABILITIES, 'host-terminal'] : CAPABILITIES });
       }
       if (path === `${PREFIX}/v1/inventory`) {
         if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, { error: { code: "method-not-allowed", message: "method not allowed" } });

@@ -105,6 +105,12 @@ Future<Route<dynamic>> _openPlugins(WidgetTester tester, ScaffoldMessengerState 
   await tester.tap(find.byTooltip('设置'));
   await tester.pumpAndSettle();
   await _settle(tester);
+  // 设置 opens this build's 大飞鱼 page; 通用设置 inside it is the index itself.
+  if (find.byType(SettingsScreen).evaluate().isEmpty) {
+    await tester.tap(find.text('通用设置'));
+    await tester.pumpAndSettle();
+    await _settle(tester);
+  }
   final settings = tester.element(find.byType(SettingsScreen));
   final pluginTile = find.text(settings.l10n.hubPlugins);
   await tester.scrollUntilVisible(
@@ -150,9 +156,11 @@ Future<PendingPluginRemoval> _remove(
 }
 
 Future<void> _backHome(WidgetTester tester) async {
-  await tester.tap(find.byTooltip('返回')); // Plugins -> Settings.
+  // Plugins -> 设置 (this build's page, with the index inside it) -> HomeShell.
+  // The depth differs per build, so go back until the shell's own route is on top.
+  final navigator = tester.state<NavigatorState>(find.byType(Navigator).first);
+  navigator.popUntil((route) => route.isFirst);
   await _settle(tester);
-  await tester.tap(find.byTooltip('返回')); // Settings -> HomeShell.
   await _settle(tester);
 }
 

@@ -62,10 +62,12 @@ bool relayProtocolMismatch(String message) {
       .hasMatch(message)) {
     return true;
   }
-  if (RegExp(r'method not allowed|not implemented|no route|invalid url|unknown endpoint', caseSensitive: false)
-      .hasMatch(message)) {
+  if (RegExp(r'method not allowed|not implemented|no route|invalid url', caseSensitive: false).hasMatch(message)) {
     return true;
   }
+  // "Unknown endpoint" is the Host's version answering METHOD_NOT_FOUND, not a
+  // relay naming the protocol it serves: retrying the other protocols here
+  // would only repeat the same refusal.
   return RegExp(r'\b404\b.*(not found|page not found)', caseSensitive: false).hasMatch(message);
 }
 
@@ -602,7 +604,14 @@ class ProviderActions {
         final uri = Uri.tryParse(url);
         final bare = uri != null && (uri.path.isEmpty || uri.path == '/');
         final notFound = RegExp(r'answered 404').hasMatch(error.message);
-        if (protocol == ProviderApi.anthropicMessages || !bare || !notFound) rethrow;
+        // A relay that names the protocol it serves is answered by the fallback
+        // below, not by appending /v1 to a Base URL.
+        if (relayProtocolMismatch(error.message) ||
+            protocol == ProviderApi.anthropicMessages ||
+            !bare ||
+            !notFound) {
+          rethrow;
+        }
         final withV1 = '$url/v1';
         try {
           return (models: await ask(protocol, withV1), baseUrl: withV1);
@@ -674,6 +683,11 @@ class ProviderActions {
         headers: draft.headers,
         expectedRevision: before?.revision,
       );
+      if (backend.isLocal) {
+        await _ref
+            .read(settingsProvider.notifier)
+            .followProvider(id, api: draft.api, baseUrl: draft.baseUrl, headers: draft.headers);
+      }
     }
     try {
       if (draft.apiKey.isNotEmpty) {

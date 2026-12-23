@@ -54,3 +54,4 @@ app/ios/Engine/
 
 # bundled Debian 13 rootfs is fetched into the APK at build time
 app/android/app/src/main/assets/linux/
+tooling/.node-cache/

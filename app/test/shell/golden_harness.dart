@@ -3,6 +3,7 @@
 
 import 'package:dsh_app/runtime/runtime_bridge.dart';
 import 'package:dsh_app/runtime/runtime_state.dart';
+import 'package:dsh_app/state/appearance_state.dart' show activeThemePackProvider;
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/drawer_view_state.dart';
 import 'package:dsh_app/state/onboarding_state.dart';
@@ -207,6 +208,9 @@ Widget goldenApp({
 }) {
   return ProviderScope(
     overrides: [
+      // Golden references describe the upstream glass surface; pin it here while
+      // the product keeps its Dafeiyu default so app behaviour is not weakened.
+      activeThemePackProvider.overrideWithValue(null),
       localConnectionProvider.overrideWith(FakeConnection.new),
       onboardingPrefsProvider.overrideWith(() => prefs == null ? FakeOnboardingPrefs() : FakeOnboardingPrefs(prefs)),
       accountWalletBalanceProvider.overrideWithValue(null),

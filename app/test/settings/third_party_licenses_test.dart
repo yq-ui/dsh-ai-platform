@@ -21,6 +21,7 @@ const _expected = <String, String>{
   'DSHA': 'Copyright (c) 2026 qiannianhuanxiang',
   'Libraries.dev': 'Copyright (c) 2026 Jakub Antalik',
   'Paper Shaders': 'Copyright (c) Paper Design, Inc.',
+  'werift': 'Copyright (c) shinyoshiaki',
   'Shizuku-API': 'Copyright (c) 2021 RikkaW',
   'tawcroot (tawc)': 'Copyright (c) 2026 Sophie Winter',
   'libadb-android': 'Copyright 2021 Muntashir Al-Islam',
@@ -39,6 +40,7 @@ const _expected = <String, String>{
   'Phosphor Icons': 'Copyright (c) 2023 Phosphor Icons',
   'Material Icons': 'Google',
   'discourse-emojis': 'Joffrey Jaffeux',
+  'Lobe Icons': 'Copyright (c) 2023 LobeHub',
   'JetBrains Mono': 'Copyright 2020 The JetBrains Mono Project Authors',
   'Noto Serif SC': '© 2017-2023 Adobe (http://www.adobe.com/)',
   'Cormorant Garamond': 'Copyright 2015 The Cormorant Project Authors',
@@ -176,9 +178,11 @@ void main() {
       'DeepSeek Harness',
       'ds-harness-remote',
       'DSHA',
+      'werift',
       'Shizuku-API',
       'Phosphor Icons',
       'discourse-emojis',
+      'Lobe Icons',
     ]) {
       expect(textOf(package), contains(_mit), reason: package);
       expect(textOf(package), isNot(contains('Apache License')), reason: package);
@@ -195,6 +199,21 @@ void main() {
     ]) {
       expect(textOf(package), contains(_apache), reason: package);
     }
+    expect(
+      textOf('werift'),
+      allOf([
+        contains('werift-webrtc 0.29.4'),
+        contains('dns-packet@5.6.1'),
+        contains('Copyright (c) 2016 Mathias Buus'),
+        contains('multicast-dns@7.2.5'),
+        contains('Copyright (c) 2015 Mathias Buus'),
+        contains('thunky@1.1.0'),
+        contains('Copyright (c) 2018 Mathias Buus'),
+        contains('@leichtgewicht/ip-codec@2.0.5'),
+        contains('Copyright (c) 2021 Martin Heidegger'),
+        contains(_mit),
+      ]),
+    );
     expect(textOf('spake2-android'), allOf(contains(_lgpl), contains(_gpl)));
     expect(
       textOf('Phase'),

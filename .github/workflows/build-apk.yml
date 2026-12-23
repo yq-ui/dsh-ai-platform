@@ -76,7 +76,7 @@ jobs:
       - name: build bundled runtime (arm64)
         if: ${{ (github.event_name == 'push' || inputs.runtime) && steps.runtime-cache.outputs.cache-hit != 'true' }}
         env:
-          RUNTIME_REVISION: r21
+          RUNTIME_REVISION: r22
         run: bash runtime/build-runtime.sh arm64-v8a
       - name: build box64 (aarch64 cross-compile)
         if: ${{ (github.event_name == 'push' || inputs.runtime) && steps.runtime-cache.outputs.cache-hit != 'true' }}

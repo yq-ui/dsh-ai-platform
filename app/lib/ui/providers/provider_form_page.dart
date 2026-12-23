@@ -243,6 +243,10 @@ class _ProviderFormPageState extends ConsumerState<ProviderFormPage> with FieldP
     if (errors.isNotEmpty) return;
     final backend = ref.read(providerBackendProvider);
     final api = _api;
+    // A relay fallback changes _api to the protocol that answered; that update
+    // belongs to this request, while a protocol the person picks meanwhile
+    // does not.
+    var expectedApi = api;
     final expectedHeaders = _headersSignature();
     final headers = _headersForRequest();
     var expectedUrl = _baseUrl.text;
@@ -250,6 +254,7 @@ class _ProviderFormPageState extends ConsumerState<ProviderFormPage> with FieldP
     bool isSameRequest() =>
         mounted &&
         identical(ref.read(providerBackendProvider), backend) &&
+        _api == expectedApi &&
         _baseUrl.text == expectedUrl &&
         normalizeProviderKey(_key.text) == key &&
         _headersSignature() == expectedHeaders;
@@ -264,7 +269,10 @@ class _ProviderFormPageState extends ConsumerState<ProviderFormPage> with FieldP
           .discover(api: api, baseUrl: url, apiKey: key, existingId: _editing?.id, headers: headers);
       if (!mounted || !isSameRequest()) return;
       // A relay that refused the chosen protocol told us which one it serves.
-      if (result.api != api) setState(() => _api = result.api);
+      if (result.api != api) {
+        expectedApi = result.api;
+        setState(() => _api = result.api);
+      }
       if (result.baseUrl != url) {
         _baseUrl.text = result.baseUrl;
         setState(() => _baseUrlNote = context.l10n.engineProviderCompletedUrl(result.baseUrl));
@@ -786,18 +794,26 @@ Future<List<DiscoveredModel>?> showModelPicker(
   BuildContext context, {
   required List<DiscoveredModel> candidates,
   required Set<String> added,
+  Set<String>? picked,
+  String Function(int count)? confirmLabel,
 }) => showAppSheet<List<DiscoveredModel>>(
   context,
   dismissal: SheetDismissal.button,
   isScrollControlled: true,
-  builder: (_) => ModelPickerSheet(candidates: candidates, added: added),
+  builder: (_) => ModelPickerSheet(candidates: candidates, added: added, picked: picked, confirmLabel: confirmLabel),
 );
 
 class ModelPickerSheet extends StatefulWidget {
-  const ModelPickerSheet({super.key, required this.candidates, required this.added});
+  const ModelPickerSheet({super.key, required this.candidates, required this.added, this.picked, this.confirmLabel});
 
   final List<DiscoveredModel> candidates;
   final Set<String> added;
+
+  /// What starts ticked; null ticks a short list whole and a long one not at all.
+  final Set<String>? picked;
+
+  /// The button's words for a choice of this many; null says they are being added.
+  final String Function(int count)? confirmLabel;
 
   /// Up to this many start ticked; more get a search field.
   static const shortList = 8;
@@ -807,7 +823,9 @@ class ModelPickerSheet extends StatefulWidget {
 }
 
 class _ModelPickerSheetState extends State<ModelPickerSheet> {
-  late final Set<String> _picked = widget.candidates.length <= ModelPickerSheet.shortList
+  late final Set<String> _picked = widget.picked != null
+      ? {...widget.picked!}
+      : widget.candidates.length <= ModelPickerSheet.shortList
       ? {
           for (final m in widget.candidates)
             if (!widget.added.contains(m.id)) m.id,
@@ -915,7 +933,11 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
                         for (final m in widget.candidates)
                           if (_picked.contains(m.id)) m,
                       ]),
-                child: Text(_picked.isEmpty ? l10n.commonAdd : l10n.engineProviderAddModels(_picked.length)),
+                child: Text(
+                  _picked.isEmpty
+                      ? l10n.commonAdd
+                      : widget.confirmLabel?.call(_picked.length) ?? l10n.engineProviderAddModels(_picked.length),
+                ),
               ),
             ),
           ],

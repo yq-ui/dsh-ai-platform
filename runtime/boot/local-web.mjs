@@ -15,7 +15,7 @@ const [{ initProfile, readProfileManifest, resolveProfileDir }, { PROFILE_TEMPLA
   ]);
 
 // DSH 0.2.x settings writes persisted inherited non-volatile defaults (such as
-// agent-loop.agents: []) into cordis.patch.yml; DSH 0.3.0-rc.1 rejects them with z.never().
+// agent-loop.agents: []) into cordis.patch.yml; DSH 0.3 rejects removed keys (0.3.0-rc.2 deprecates agent-loop.agents).
 const REMOVED_CONFIG_KEYS = {
   'agent-loop': ['agents'],
   tools: ['mode', 'maxParallelSubCalls'],
@@ -99,7 +99,12 @@ if (name === 'web') {
   // 与上面的 profile 写入同一把文件锁，避免两次并发启动同时改 package.json。
   try {
     await withFileLock(filename, () =>
-      installBundledContent({ home: dirname(dirname(dir)), profileDir: dir }),
+      installBundledContent({
+        home: dirname(dirname(dir)),
+        profileDir: dir,
+        // 进度写到 stderr：stdout 留给 CLI，不能被内置内容安装的输出污染。
+        logger: { log: (...args) => console.error(...args) },
+      }),
     );
   } catch (error) {
     console.error('[dsh-app] bundled content failed:', error);

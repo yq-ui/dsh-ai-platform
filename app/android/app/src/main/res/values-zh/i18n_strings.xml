@@ -29,6 +29,8 @@
     <string name="notify_group_chats">对话</string>
     <string name="notify_channel_done">一轮结束</string>
     <string name="notify_channel_done_description">App 在后台时，一轮对话完成、出错或被停下</string>
+    <string name="notify_channel_failed">出错提醒</string>
+    <string name="notify_channel_failed_description">App 在后台时，一轮对话出错或失败</string>
     <string name="notify_channel_attention">等你确认</string>
     <string name="notify_channel_attention_description">AI 等你确认一步操作，或等你回答问题</string>
     <string name="notify_action_failed">没能处理</string>
@@ -137,6 +139,7 @@
     <!-- 她一直在时的菜单 -->
     <string name="pet_companion_talk">和她聊两句</string>
     <string name="pet_companion_hint">和她说点什么</string>
+    <string name="pet_companion_answer">回她一句</string>
     <string name="pet_companion_typing">她在输入</string>
     <string name="pet_companion_room">去她的小屋</string>
     <string name="pet_companion_unwatch">先别看屏幕</string>
@@ -151,6 +154,8 @@
     <string name="pet_wheel_hide">隐藏一会</string>
     <string name="pet_companion_unwatched">她不看屏幕了，想让她再看，长按她选「再陪我看屏幕」</string>
     <string name="pet_companion_hidden">一小时后她再出来</string>
+    <string name="pet_companion_task_done">那边做完了，要看看吗？</string>
+    <string name="pet_companion_task_error">那边遇到点问题，一起看看吧。</string>
     <string name="pet_screenshot_unsupported">截图需要 Android 11 或更新版本。</string>
     <string name="pet_screenshot_accessibility">请先在 App 的手机操控设置中开启 DSH-Go 无障碍服务。</string>
     <string name="pet_screenshot_secure">当前页面禁止截图，DSH-Go 不会绕过它的保护。</string>

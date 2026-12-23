@@ -249,7 +249,7 @@ void main() {
     container.read(themePreviewOverrideProvider.notifier).clearThemePreview();
     expect(disposed2, 1);
     expect(container.read(themePreviewOverrideProvider), isNull);
-    expect(container.read(activeThemePackProvider), isNull);
+    expect(container.read(activeThemePackProvider), ThemePack.dafeiyu);
     expect(container.read(activeThemeFontsProvider), isEmpty);
     expect(container.read(accentProvider).seed.toARGB32(), initialAccent.seed.toARGB32());
   });

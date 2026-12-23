@@ -18,7 +18,7 @@ import 'connection_state.dart';
 import 'context_saver_state.dart';
 import 'hosts_state.dart';
 import 'models_state.dart';
-import 'notify_state.dart' show appForegroundProvider, callChatProvider;
+import 'notify_state.dart' show appForegroundProvider, callChatProvider, chatAlertsProvider;
 import 'run_pulse.dart';
 import 'sessions_state.dart';
 import 'session_detail_state.dart';
@@ -584,7 +584,10 @@ class ChatController extends Notifier<ChatState> {
   Duration? _skew;
   bool _sameClock = false;
 
-  DshClient? get _client => ref.read(activeConnectionProvider).value?.client;
+  DshClient? get _client {
+    final conn = ref.read(activeConnectionProvider).value;
+    return conn != null && conn.hasDsh ? conn.client : null;
+  }
 
   bool get _canControl =>
       _synchronized && (_followEpoch?.isCurrent ?? true) && identical(_snapshotGeneration, _client?.mux.generation);
@@ -677,7 +680,12 @@ class ChatController extends Notifier<ChatState> {
 
     ref.onCancel(releaseLater);
     ref.onResume(() => release?.cancel());
-    final client = ref.watch(activeConnectionProvider.select((c) => c.value?.client));
+    final client = ref.watch(
+      activeConnectionProvider.select((c) {
+        final conn = c.value;
+        return conn != null && conn.hasDsh ? conn.client : null;
+      }),
+    );
     ref.onDispose(() {
       // Invalidation runs before a lazy rebuild replaces the still-mounted Ref.
       _modelChange = null;
@@ -699,7 +707,11 @@ class ChatController extends Notifier<ChatState> {
     _commands.removeWhere((_, command) => command is CompactNotice);
     if (client == null) return _retained(loading: false);
     ref.listen(contextSaverProvider, (_, _) => _maybeAutoCompact());
-    ref.listen(sessionUsageProvider(sessionId), (_, _) => _maybeAutoCompact());
+    // Only follow usage where the page already shows it: reading it here would
+    // make every chat issue a Host projection read of its own.
+    if (ref.exists(sessionUsageProvider(sessionId))) {
+      ref.listen(sessionUsageProvider(sessionId), (_, _) => _maybeAutoCompact());
+    }
     if (client.carrier case final RemoteTunnelCarrier carrier) {
       _compaction = _RemoteCompaction(ref, carrier, sessionId, (notice) {
         _commands[notice.id] = notice;
@@ -1205,6 +1217,9 @@ class ChatController extends Notifier<ChatState> {
   /// has grown again after the last compaction.
   void _maybeAutoCompact() {
     if (!ref.mounted || _autoCompactRunning) return;
+    // No page is showing this session's usage: nothing to decide on yet, and
+    // reading it would cost a projection read per chat.
+    if (!ref.exists(sessionUsageProvider(sessionId))) return;
     final saver = ref.read(contextSaverProvider);
     if (!saver.autoCompact) return;
     if (state.running) return;
@@ -1244,7 +1259,7 @@ class ChatController extends Notifier<ChatState> {
     if (!mode.enabled) return;
     final selection = _model;
     if (selection == null) return;
-    final catalog = ref.read(modelCatalogProvider).value;
+    final catalog = ref.exists(modelCatalogProvider) ? ref.read(modelCatalogProvider).value : null;
     final desired = applyThinkingMode(selection, findModel(catalog, selection), mode);
     if (desired.reasoningEffort == selection.reasoningEffort) return;
     try {
@@ -1636,6 +1651,9 @@ class ChatController extends Notifier<ChatState> {
         deliveryAllowed: deliveryAllowed,
       );
       _sent();
+      if (ref.exists(chatAlertsProvider)) {
+        ref.read(chatAlertsProvider.notifier).markPromptActivity(ref.read(activeHostProvider), sessionId);
+      }
       // Delivered: sent, even if the watch moved on meanwhile (its echo comes on the new one).
       if (!_currentOperation(operation)) return true;
       state = state.copyWith(error: stopFailed, notice: notice);
@@ -1662,6 +1680,17 @@ class ChatController extends Notifier<ChatState> {
       _pending = List.unmodifiable(_pending.where((p) => p.requestId != requestId));
       final failure = _sendFailure(e);
       state = state.copyWith(pending: _placePending(), error: failure.text, errorDetail: failure.detail);
+      if (ref.exists(chatAlertsProvider)) {
+        ref
+            .read(chatAlertsProvider.notifier)
+            .reportSendFailure(
+              host: ref.read(activeHostProvider),
+              sessionId: sessionId,
+              title: state.title,
+              text: failure.text,
+              detail: failure.detail,
+            );
+      }
       return false;
     } finally {
       _delivering.remove(requestId);
@@ -2417,7 +2446,7 @@ class ChatController extends Notifier<ChatState> {
         identical(_modelChange, attempt);
     final effective = applyThinkingMode(
       selection,
-      findModel(ref.read(modelCatalogProvider).value, selection),
+      findModel(ref.exists(modelCatalogProvider) ? ref.read(modelCatalogProvider).value : null, selection),
       ref.read(thinkingModeProvider),
     );
     final previous = _model;
@@ -2547,10 +2576,11 @@ class ChatController extends Notifier<ChatState> {
   /// The banner for a failed action, with its raw error folded under it.
   void _showError(ChatError failure) => state = state.copyWith(error: failure.text, errorDetail: failure.detail);
 
-  /// Per-reply lookups over the loaded log, valid until it changes.
+  /// Per-message lookups over the loaded log, valid until it changes.
   (int?, int?)? _lookupKey;
   final Map<int, int?> _branchPoints = {};
   final Map<int, String?> _replyIds = {};
+  final Map<int, String?> _userIds = {};
 
   void _checkLookups() {
     final key = (_transcript.oldestSeq, _transcript.newestSeq);
@@ -2558,6 +2588,7 @@ class ChatController extends Notifier<ChatState> {
     _lookupKey = key;
     _branchPoints.clear();
     _replyIds.clear();
+    _userIds.clear();
   }
 
   /// Where "从这里分叉" cuts for [item]: the `turn/end` of the turn it
@@ -2579,6 +2610,22 @@ class ChatController extends Notifier<ChatState> {
       for (final event in _transcript.eventsFrom(seq)) {
         if (event.seq == seq) {
           final id = event is AssistantMessageEvent ? event.message.id : '';
+          return id.isEmpty ? null : id;
+        }
+        if (event.seq > seq) break;
+      }
+      return null;
+    });
+  }
+
+  /// DSH `message.id` of the durable user prompt [item].
+  String? userMessageId(UserChatItem item) {
+    final seq = item.seq;
+    _checkLookups();
+    return _userIds.putIfAbsent(seq, () {
+      for (final event in _transcript.eventsFrom(seq)) {
+        if (event.seq == seq) {
+          final id = event is UserMessageEvent ? event.message.id : '';
           return id.isEmpty ? null : id;
         }
         if (event.seq > seq) break;

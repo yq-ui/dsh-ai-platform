@@ -57,6 +57,16 @@
   "chatInterruptHint": "Stop the current task and handle this first",
   "chatQueue": "Queue",
   "chatQueueHint": "Send after this turn",
+  "chatDictateMore": "Keep talking",
+  "chatDictateMoreHint": "Your words go into the draft",
+  "chatKeyContextSemantics": "Context {percent} used",
+  "@chatKeyContextSemantics": {
+    "placeholders": {
+      "percent": {
+        "type": "String"
+      }
+    }
+  },
   "chatWithdrawnEditable": "Undone. Edit and send again.",
   "chatWithdrawn": "Undone",
   "chatAttachmentLimit": "{count, plural, =1{Up to 1 attachment per message} other{Up to {count} attachments per message}}",
@@ -184,6 +194,9 @@
   "chatApproveTool": "Allow “{name}”?",
   "chatDecline": "Decline",
   "chatAllowOnce": "Allow once",
+  "chatAllowSimilar": "Allow similar",
+  "chatAllowSimilarRule": "Allow similar · {rule}",
+  "chatAllowSessionBypass": "Allow all in this chat",
   "chatAllowForChat": "Allow for chat",
   "chatSaveToDownloads": "Save to Downloads",
   "chatCopyPath": "Copy path",
@@ -285,9 +298,12 @@
   "chatSubscriptionExpired": "{name} sign-in expired",
   "chatProviderKeyMissing": "No API key set for this provider",
   "chatDeepSeekKeyMissing": "No DeepSeek API key yet",
+  "chatStillOnApiKeyChannel": "This chat still runs on an API key channel",
+  "chatUseDeepSeekAccount": "Use DeepSeek account",
+  "chatMovedToDeepSeekAccount": "No API key; moved to your DeepSeek account",
   "chatOutputLimitReached": "Output limit reached",
   "chatTurnBlocked": "This turn was blocked",
-  "chatTurnEngineRestarted": "The engine restarted, interrupting this turn",
+  "chatTurnEngineRestarted": "This turn was interrupted, or is still running in another engine process",
   "chatSignInAgain": "Sign in again",
   "chatQuestionsTitle": "{count, plural, =1{1 question for you} other{{count} questions for you}}",
   "chatOneQuestion": "A question for you",

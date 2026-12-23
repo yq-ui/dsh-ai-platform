@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/agent_backend_state.dart' show activeAgentBackendProvider;
 import '../../state/bots_state.dart';
 import '../../state/sessions_state.dart';
 import '../common/app_sheet.dart' show groupTitleStyle;
@@ -57,7 +58,11 @@ class AllFeaturesPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final dafeiyu = DshThemeStyle.of(context).pack?.id == ThemePack.dafeiyuId;
-    final sessionId = ref.watch(currentSessionProvider);
+    final dshAvailable = ref.watch(dshFeaturesAvailableProvider);
+    // An external agent's chat on screen is no DSH conversation to act on.
+    final sessionId = !dshAvailable || ref.watch(activeAgentBackendProvider) != null
+        ? null
+        : ref.watch(currentSessionProvider);
     final title = sessionId == null
         ? null
         : ref.watch(sessionsProvider).value?.where((s) => s.sessionId == sessionId).firstOrNull?.projections.title;
@@ -83,7 +88,8 @@ class AllFeaturesPage extends ConsumerWidget {
             padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
             child: DafeiyuBanner(),
           ),
-        _ConversationCard(sessionId: sessionId, title: (title?.trim().isNotEmpty ?? false) ? title!.trim() : null),
+        if (dshAvailable)
+          _ConversationCard(sessionId: sessionId, title: (title?.trim().isNotEmpty ?? false) ? title!.trim() : null),
         if (sessionId != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
@@ -113,7 +119,7 @@ class AllFeaturesPage extends ConsumerWidget {
                   item: item,
                   enabled: !item.needsSession || sessionId != null,
                   onOpen: () => open(item),
-                  onOpenWeb: item.hasNative && item.web != null ? () => openWeb(item) : null,
+                  onOpenWeb: dshAvailable && item.hasNative && item.web != null ? () => openWeb(item) : null,
                 ),
             ],
           ),
@@ -149,7 +155,7 @@ class AllFeaturesPage extends ConsumerWidget {
       fit: StackFit.expand,
       children: [
         page,
-        const Positioned(left: 0, top: 0, child: SeatProbe()),
+        if (dshAvailable) const Positioned(left: 0, top: 0, child: SeatProbe()),
       ],
     );
   }

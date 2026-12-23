@@ -34,7 +34,7 @@ void main() {
       ),
     );
     await tester.pump();
-    final close = find.byType(SheetIconButton);
+    final close = find.byTooltip('关闭');
     final initial = tester.getRect(close);
     final title = find.byWidgetPredicate((w) => w is Text && (w.textSpan?.toPlainText().startsWith('本轮轨迹') ?? false));
     expect(initial.center.dy, closeTo(tester.getCenter(title).dy, 0.5));

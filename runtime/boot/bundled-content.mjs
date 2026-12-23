@@ -19,8 +19,14 @@
 //      记到 profile 的 bundled-disabled.json 里，下次启动自动从 bundles 移出并记录原因。
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { cp, lstat, mkdir, readFile, readdir, readlink, rename, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import { chmod, cp, lstat, mkdir, readFile, readdir, readlink, rename, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+/// 内置素材默认跟着引擎层走：设备上是 /opt/dsh-go/bundled，测试/其他安装前缀下
+/// 则是本文件所在目录旁的 bundled/。写死绝对路径会在别的安装前缀里读到宿主或
+/// 不存在的目录，测试也会被宿主环境污染。
+const DEFAULT_BUNDLE_ROOT = join(dirname(fileURLToPath(import.meta.url)), 'bundled');
 
 const BLOCK_BEGIN = '# >>> dsh-ai-platform bundled plugins (managed)';
 const BLOCK_END = '# <<< dsh-ai-platform bundled plugins (managed)';
@@ -249,8 +255,13 @@ async function readJson(file, fallback) {
 async function writeJsonIfChanged(file, before, after) {
   const next = JSON.stringify(after, null, 1) + '\n';
   if (JSON.stringify(before) === JSON.stringify(after)) return false;
+  // 保留原文件权限（profile 的 package.json 常是 0640），不能写回成 umask 默认值。
+  let mode;
+  try { mode = (await stat(file)).mode & 0o777; } catch { /* new file: default mode */ }
   const tmp = `${file}.dsh-bundled.tmp`;
-  await writeFile(tmp, next);
+  await writeFile(tmp, next, mode === undefined ? undefined : { mode });
+  // umask 会削掉 writeFile 的 mode（如 0077 把 0640 变成 0600），显式 chmod 保住原权限。
+  if (mode !== undefined) await chmod(tmp, mode);
   await rename(tmp, file);
   return true;
 }
@@ -457,7 +468,7 @@ async function ensureNonBundleRows(profileDir, home) {
 export async function installBundledContent({
   home,
   profileDir,
-  bundleRoot = '/opt/dsh-go/bundled',
+  bundleRoot = DEFAULT_BUNDLE_ROOT,
   logger = console,
   knownBad = KNOWN_BAD,
 }) {

@@ -240,6 +240,15 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     // that report a system service which fails as soon as it is called.
     if (!caps.recognizer && caps.recorder) await _readCatalog(c, generation);
     if (!_disposed) notifyListeners();
+    // The Host can be replaced while this probe is in flight (a reconnect), and
+    // no later frame need come to ask again: the reply belongs to the client it
+    // was read from, so the replacement still has to be probed.
+    final now = client();
+    if (!_disposed && !identical(now, c)) {
+      scheduleMicrotask(() {
+        if (!_disposed) unawaited(refresh());
+      });
+    }
   }
 
   Future<_VoiceTarget?> _readCatalog(DshClient? c, MuxGeneration? generation) async {

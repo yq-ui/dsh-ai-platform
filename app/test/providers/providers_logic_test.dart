@@ -542,7 +542,9 @@ void main() {
         container.read(providerActionsProvider).discover(api: ProviderApi.openaiCompletions, baseUrl: 'https://gw.example.com'),
         throwsA(isA<DshRemoteException>()),
       );
-      expect(backend.calls.where((c) => c.$1 == 'discover'), hasLength(1));
+      // A bare Base URL is retried once with /v1 first (the Host's own
+      // heuristic); the chosen protocol is unchanged either way.
+      expect(backend.calls.where((c) => c.$1 == 'discover'), hasLength(2));
     });
 
     test('test() lists with the stored key (no apiKey sent)', () async {

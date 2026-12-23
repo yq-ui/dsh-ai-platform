@@ -311,7 +311,8 @@ void main() {
   });
 
   test('a quiet EOF never means a successful model response', () async {
-    for (final protocol in ProviderApi.values) {
+    // 手机操控 has no Gemini wire: that request is refused before a client exists.
+    for (final protocol in ProviderApi.values.where((api) => api != ProviderApi.googleGenerativeAi)) {
       final client = _Client(Future.value(http.StreamedResponse(const Stream.empty(), 200)));
       await expectLater(_stream(client, protocol).toList(), throwsA(isA<PhoneOperatorModelError>()));
       expect(client.closed, isTrue);

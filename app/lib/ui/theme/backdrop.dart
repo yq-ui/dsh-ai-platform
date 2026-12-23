@@ -14,8 +14,8 @@ import '../../themes/theme_pack.dart';
 import '../../wallpaper/clip_texture.dart';
 import '../../wallpaper/wallpaper_frames.dart';
 import '../../wallpaper/wallpaper_render.dart' show WallpaperBake;
-import '../common/progressive_blur.dart';
 import '../common/fish_paper.dart';
+import '../common/progressive_blur.dart';
 import 'backdrop_frame.dart';
 import 'motion.dart';
 import 'surfaces.dart';
@@ -122,8 +122,8 @@ class _AppBackdropState extends State<AppBackdrop> {
           ),
           if (picture == null && pack == null && Theme.of(context).brightness == Brightness.light)
             const Positioned.fill(child: IgnorePointer(child: DecoratedBox(
-              decoration:BoxDecoration(gradient: LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,colors:[Color(0xfff6f4f6),Color(0xffedecf1),Color(0xfff5f1f2)])),
-              child:Align(alignment:Alignment.bottomCenter,child:FractionallySizedBox(widthFactor:1,heightFactor:.26,child:FishMist(strength:.24))),
+              decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xfff6f4f6), Color(0xffedecf1), Color(0xfff5f1f2)])),
+              child: Align(alignment: Alignment.bottomCenter, child: FractionallySizedBox(widthFactor: 1, heightFactor: .26, child: FishMist(strength: .24))),
             ))),
           if (picture?.video case final video?)
             Positioned.fill(

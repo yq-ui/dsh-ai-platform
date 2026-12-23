@@ -223,63 +223,79 @@ class _Header extends StatelessWidget {
     final line = MediaQuery.textScalerOf(context).scale(titleStyle.fontSize!) * (titleStyle.height ?? 1.2);
     return Padding(
       padding: EdgeInsets.fromLTRB(20, 0, showClose ? 14 : 20, 8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Stack(
         children: [
-          Expanded(
-            child: Padding(
-              padding: EdgeInsets.only(top: math.max(0, (44 - line) / 2)),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text.rich(
-                    TextSpan(
-                      children: [
-                        TextSpan(text: l10n.activityTraceHeading),
-                        ...measureSpans(
-                          time,
-                          AppType.tabular(titleStyle.copyWith(color: secondary, fontWeight: FontWeight.w400)),
-                          unitScale: 0.78,
-                        ),
-                      ],
-                    ),
-                    style: titleStyle,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(
+                    top: math.max(0, (44 - line) / 2),
+                    right: 44 + (showClose ? 48 : 0),
                   ),
-                  AnimatedSwitcher(
-                    duration: AppMotion.of(context, AppMotion.quick),
-                    child: note == null
-                        ? const SizedBox(width: double.infinity)
-                        : Align(
-                            key: ValueKey(note),
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              note,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodySmall?.copyWith(color: noteColor),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(text: l10n.activityTraceHeading),
+                            ...measureSpans(
+                              time,
+                              AppType.tabular(titleStyle.copyWith(color: secondary, fontWeight: FontWeight.w400)),
+                              unitScale: 0.78,
                             ),
-                          ),
+                          ],
+                        ),
+                        style: titleStyle,
+                      ),
+                      AnimatedSwitcher(
+                        duration: AppMotion.of(context, AppMotion.quick),
+                        child: note == null
+                            ? const SizedBox(width: double.infinity)
+                            : Align(
+                                key: ValueKey(note),
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  note,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodySmall?.copyWith(color: noteColor),
+                                ),
+                              ),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
+            ],
+          ),
+          Positioned(
+            top: 0,
+            right: 0,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SheetIconButton(
+                  icon: AppIcons.trajectory,
+                  tooltip: (Localizations.maybeLocaleOf(context)?.languageCode ?? 'zh') == 'zh' ? '思维图谱' : 'Mind map',
+                  onPressed: () => Navigator.of(context).push(TraceMapPage.route(sessionId)),
+                ),
+                if (showClose) const SizedBox(width: 4),
+                if (showClose)
+                  Padding(
+                    padding: EdgeInsets.only(top: math.max(0, (line - 44) / 2)),
+                    child: SheetIconButton(
+                      icon: AppIcons.close,
+                      tooltip: l10n.commonClose,
+                      onPressed: () => Navigator.of(context).maybePop(),
+                    ),
+                  ),
+              ],
             ),
           ),
-          SheetIconButton(
-            icon: AppIcons.trajectory,
-            tooltip: (Localizations.maybeLocaleOf(context)?.languageCode ?? 'zh') == 'zh' ? '思维图谱' : 'Mind map',
-            onPressed: () => Navigator.of(context).push(TraceMapPage.route(sessionId)),
-          ),
-          if (showClose) const SizedBox(width: 4),
-          if (showClose)
-            Padding(
-              padding: EdgeInsets.only(top: math.max(0, (line - 44) / 2)),
-              child: SheetIconButton(
-                icon: AppIcons.close,
-                tooltip: l10n.commonClose,
-                onPressed: () => Navigator.of(context).maybePop(),
-              ),
-            ),
         ],
       ),
     );

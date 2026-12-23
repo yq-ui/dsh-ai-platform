@@ -2,9 +2,12 @@ import 'dart:async';
 import 'dart:ui' show SemanticsAction;
 
 import 'package:dsh_app/l10n/l10n.dart';
+import 'package:dsh_app/remote/secret_store.dart' show MemorySecretStore;
 import 'package:dsh_app/state/easter_egg_state.dart';
 import 'package:dsh_app/state/star_prompt.dart';
+import 'package:dsh_app/state/stargazer_verify_state.dart';
 import 'package:dsh_app/state/update_state.dart';
+import 'package:dsh_app/state/workshop_account_state.dart';
 import 'package:dsh_app/ui/settings/about_page.dart';
 import 'package:dsh_app/ui/settings/settings_widgets.dart';
 import 'package:dsh_app/ui/settings/stargazer_plaque.dart' show WhaleIslandSettingsBanner;
@@ -116,11 +119,11 @@ void main() {
     for (final brightness in Brightness.values) {
       testWidgets('author profiles fit 360dp at 1.3x in $locale $brightness', (tester) async {
         await pump(tester, locale: locale, brightness: brightness, scale: 1.3);
-        final english = locale == AppLocale.en;
+        final l10n = lookupL10n(locale);
         expect(find.text('1.0.2 (42)'), findsOneWidget);
         expect(find.byKey(const ValueKey('settings-star')), findsOneWidget);
 
-        final authorHeading = find.text(english ? 'Original author of DSH Go' : 'DSH Go 原作者');
+        final authorHeading = find.text(l10n.hubAboutAuthor);
         await scrollIntoView(tester, authorHeading);
         expect(authorHeading, findsOneWidget);
         expect(find.text('ccch1mneyyy'), findsOneWidget);
@@ -128,10 +131,10 @@ void main() {
         expect(find.text('ccchimneyyy'), findsOneWidget);
         expect(find.text('@cccch1mneyyyy'), findsOneWidget);
         expect(find.text('@ccch1mneyyy'), findsOneWidget);
-        expect(find.text(english ? 'Personal website' : '个人网站'), findsOneWidget);
-        expect(find.text(english ? 'Bilibili profile' : 'B站主页'), findsOneWidget);
-        expect(find.text(english ? 'X profile' : 'X 主页'), findsOneWidget);
-        expect(find.text(english ? 'GitHub profile' : 'GitHub 主页'), findsOneWidget);
+        expect(find.text(l10n.hubAboutWebsite), findsOneWidget);
+        expect(find.text(l10n.hubAboutBilibili), findsOneWidget);
+        expect(find.text(l10n.hubAboutX), findsOneWidget);
+        expect(find.text(l10n.hubAboutGithub), findsOneWidget);
 
         for (final (key, _) in _profiles) {
           final row = find.byKey(ValueKey(key));
@@ -140,9 +143,7 @@ void main() {
           expect(tester.widget<SettingsTile>(row).onTap, isNotNull);
           expect(tester.takeException(), isNull, reason: 'No overflow at $key');
         }
-        final disclaimer = find.text(
-          english ? 'Built on DeepSeek Harness · Unofficial DeepSeek app' : '基于 DeepSeek Harness 构建 · 非 DeepSeek 官方应用',
-        );
+        final disclaimer = find.text(l10n.stateAppDisclaimer);
         await scrollIntoView(tester, disclaimer);
         expect(disclaimer.hitTestable(), findsOneWidget);
         expect(tester.takeException(), isNull);
@@ -261,20 +262,63 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Whale Island opens directly without a Star or claim gate', (tester) async {
+  testWidgets('Stargazer verification handles 404 then 204 and permanently engraves @login & serial on Whale Island card', (
+    tester,
+  ) async {
+    var repoStarred = false;
+    final secretStore = MemorySecretStore();
+    await secretStore.write(
+      workshopAccountKey,
+      '{"token":"gho_valid_zero_scope_token","id":4242,"login":"flyingfish_dev"}',
+    );
     AppLocale.use(AppLocale.zhCN);
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(360, 840);
     addTearDown(tester.view.reset);
 
+    const claimedDna = WhaleIslandDna(
+      theme: WhaleIslandTheme.midnightGalaxy,
+      layout: WhaleIslandLayout.classicStudio,
+      windowStyle: WhaleIslandWindowStyle.archedFrench,
+      whalePalette: WhaleIslandWhalePalette.deepyRoyal,
+      whaleAccessory: WhaleIslandWhaleAccessory.starryCap,
+      accentPalette: WhaleIslandAccentPalette.emeraldBrass,
+      plantStyle: WhaleIslandPlantStyle.monstera,
+      heroProp: WhaleIslandHeroProp.vinylTurntable,
+      defaultMood: WhaleIslandMood.night,
+    );
+
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
           appUpdateProvider.overrideWith(_FixedUpdate.new),
+          starLinkOpenerProvider.overrideWithValue((uri) => opener(uri)),
+          starPromptStoreProvider.overrideWithValue(store),
+          starPromptGateProvider.overrideWithValue(false),
+          workshopAccountStoreProvider.overrideWithValue(secretStore),
           whaleIslandStageBuilderProvider.overrideWithValue((_, _, events) => _ReadyFakeStage(events: events)),
+          stargazerRepoCheckProvider.overrideWithValue(
+            (_, _) async => (
+              starred: repoStarred,
+              starredAtMs: repoStarred ? DateTime.utc(2026, 12, 1, 8).millisecondsSinceEpoch : null,
+            ),
+          ),
+          whaleIslandClaimProvider.overrideWithValue(
+            (_, _) async => const WhaleIslandClaimResult(
+              serialNo: 42,
+              githubId: 4242,
+              handle: 'flyingfish_dev',
+              dna: claimedDna,
+              dnaHash: 'hash_42',
+              claimedAt: '2026-12-01T08:00:00Z',
+              totalClaimed: 42,
+            ),
+          ),
         ],
         child: MaterialApp(
           theme: withTestFonts(buildLightTheme()),
+          darkTheme: withTestFonts(buildDarkTheme()),
+          themeMode: ThemeMode.dark,
           locale: AppLocale.zhCN,
           supportedLocales: AppLocale.supported,
           localizationsDelegates: L10n.localizationsDelegates,
@@ -284,14 +328,69 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    // Unlit Whale Island miniature card sits at the top of AboutPage; tap to open 360° stage.
     expect(find.text('鲸屿 · 专属 3D 小屋'), findsOneWidget);
-    expect(find.byKey(const ValueKey('whale-island-scarcity-badge')), findsNothing);
-    expect(find.byKey(const ValueKey('whale-island-card-star-cta')), findsNothing);
     await tester.tap(find.byKey(const ValueKey('stargazer-plaque-card')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('whale-island-stage-sheet')), findsOneWidget);
-    expect(find.textContaining('点 Star 领取'), findsNothing);
-    expect(find.byKey(const ValueKey('stargazer-verify-primary')), findsNothing);
+    expect(find.textContaining('@flyingfish_dev'), findsOneWidget);
+
+    // 1st check returns 404 (not starred yet) -> honest prompt, no island claimed.
+    await tester.tap(find.byKey(const ValueKey('stargazer-verify-primary')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('还没在仓库看到你的星星'), findsOneWidget);
+    expect(find.byKey(const ValueKey('stargazer-certificate-plate')), findsNothing);
+
+    // User stars the repo, then taps "点好啦，再验一次" -> 204 verifies & claims NO. 00042!
+    repoStarred = true;
+    await tester.tap(find.byKey(const ValueKey('stargazer-verify-primary')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('stargazer-certificate-plate')), findsOneWidget);
+    expect(find.textContaining('第 42 号鲸屿 · @flyingfish_dev'), findsOneWidget);
+    expect(store.writes.last.finished, isTrue);
+
+    // Close stage -> the AboutPage row now carries the island number.
+    await tester.tap(find.byKey(const ValueKey('whale-island-stage-close')));
+    await tester.pumpAndSettle();
+    expect(find.text('第 42 号鲸屿'), findsNothing);
+    expect(find.text('第 42 号鲸屿 · 进入 360° 盒庭'), findsOneWidget);
+    expect(find.byKey(const ValueKey('whale-island-scarcity-badge')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('AboutPage row shows the early-bird scarcity line and the Star CTA when stats load', (
+    tester,
+  ) async {
+    AppLocale.use(AppLocale.zhCN);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 840);
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appUpdateProvider.overrideWith(_FixedUpdate.new),
+          starLinkOpenerProvider.overrideWithValue((uri) => opener(uri)),
+          starPromptStoreProvider.overrideWithValue(store),
+          starPromptGateProvider.overrideWithValue(false),
+          whaleIslandTotalClaimedProvider.overrideWith((_) async => 42),
+        ],
+        child: MaterialApp(
+          theme: withTestFonts(buildLightTheme()),
+          darkTheme: withTestFonts(buildDarkTheme()),
+          themeMode: ThemeMode.light,
+          locale: AppLocale.zhCN,
+          supportedLocales: AppLocale.supported,
+          localizationsDelegates: L10n.localizationsDelegates,
+          home: const AboutPage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('whale-island-scarcity-badge')), findsOneWidget);
+    expect(find.text('42 位观星者已入驻 · 下一顺号 NO. 00043'), findsOneWidget);
+    expect(find.byKey(const ValueKey('whale-island-card-star-cta')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -324,7 +423,7 @@ void main() {
 
     expect(find.byKey(const ValueKey('settings-whale-island-banner')), findsOneWidget);
     expect(find.text('鲸屿 · 专属 3D 小屋'), findsOneWidget);
-    expect(find.textContaining('点 Star 领取'), findsNothing);
+    expect(find.text('点 Star 领取'), findsOneWidget);
 
     // Tapping banner opens the 360° stage directly.
     await tester.tap(find.byKey(const ValueKey('settings-whale-island-banner')));
@@ -351,7 +450,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('StarPromptDialog has no Whale Island reward gate', (tester) async {
+  testWidgets('StarPromptDialog embeds Whale Island preview card and opens 360° stage on tap', (tester) async {
     AppLocale.use(AppLocale.zhCN);
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(360, 780);
@@ -390,8 +489,21 @@ void main() {
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const ValueKey('star-whale-island-preview')), findsNothing);
+    expect(find.byKey(const ValueKey('star-whale-island-preview')), findsOneWidget);
+    expect(find.byKey(const ValueKey('star-whale-island-preview-btn')), findsOneWidget);
+    expect(find.text('点亮 Star，领走你的全球唯一 3D 小屋'), findsOneWidget);
+    expect(find.text('先逛 3D 小屋'), findsOneWidget);
+
+    // Tapping the invite preview card opens the 360° stage above the dialog.
+    await tester.tap(find.byKey(const ValueKey('star-whale-island-preview')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('whale-island-stage-sheet')), findsOneWidget);
+
+    // Closing the stage returns to the StarPromptDialog intact.
+    await tester.tap(find.byKey(const ValueKey('whale-island-stage-close')));
+    await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('star-go')), findsOneWidget);
+
     await tester.tap(find.byKey(const ValueKey('star-go')));
     await tester.pumpAndSettle();
     expect(result, StarPromptChoice.star);
