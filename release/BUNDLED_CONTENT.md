@@ -27,9 +27,11 @@
    把新的 `/opt/dsh-go`（含 bundled 与新的启动脚本）替换进去，用户自己的 home 不动。
 3. 每次引擎启动，`local-web.mjs` 在 profile 就绪后调用 `installBundledContent`：
    - 把 `bundled/skills/*` 复制到 `$DSH_HOME/skills`（带 `.dsh-bundled` 标记；用户改过的同名技能不动）；
-   - 把 `bundled/node_modules/<name>` 软链进 `profiles/web/node_modules`，写进 `package.json` 的
-     `dependencies`（link:）与 `dsh.profile.bundles`；把每个包 `name@version` 写进
-     `compatibility.json` 的 `0.3.0-rc.1` 豁免，旧插件不会因 `engines.dsh` 上界被拒绝加载；
+  - 把 `bundled/node_modules/<name>` 软链进 `profiles/web/node_modules`，写进 `package.json` 的
+    `dependencies`（link:）与 `dsh.profile.bundles`；bake 阶段已把每个包 `name@version` 写进
+    `bundled/manifest.json` 的 `compat`（DSH 版本取 `runtime/build-runtime.sh` 的
+    `DSH_VERSION`，当前 `0.3.0-rc.2`），启动时合并进 `profiles/web/compatibility.json`，
+    旧插件不会因 `engines.dsh` 上界被拒绝加载；
    - 给 profile `cordis.patch.yml` 维护受管块，插入 image-motion / dshcard / prompt-inject；升级时按行补齐缺失条目，不重写已有用户配置；
    - 把 REA/craft/dshcard/browser/openmotion 软链到插件默认读取的家目录路径，创建
      `~/workspace/image-motion`；

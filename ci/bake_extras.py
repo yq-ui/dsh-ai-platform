@@ -9,11 +9,15 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEFAULT_DSH_VERSION = "0.3.0-rc.2"
 
 # 内置插件白名单：只随包分发当前 DSH 运行环境实际启用的插件（与
 # /root/.dsh/profiles/web 的 dsh.profile.bundles 对齐）。extras 里其余插件在
@@ -64,6 +68,31 @@ REMOVED_LOCAL_PLUGINS = {
     "local-long-memory",
     "local-model-policy",
 }
+
+
+def current_dsh_version():
+    """本仓库运行时锁定的 DSH 版本。
+
+    优先读环境变量（CI 可覆盖），其次解析 runtime/build-runtime.sh 里的
+    DSH_VERSION 默认值；extras.tar.xz 里带的 manifest.dshVersion 只是打包时的
+    快照，可能落后于当前运行时，因此 bake 时必须以这里为准重写 manifest。
+    """
+    override = os.environ.get("DSH_VERSION", "").strip()
+    if override:
+        return override
+    script = os.path.join(REPO_ROOT, "runtime", "build-runtime.sh")
+    try:
+        with open(script, "r", encoding="utf-8") as source:
+            text = source.read()
+    except OSError:
+        return DEFAULT_DSH_VERSION
+    match = re.search(r'^DSH_VERSION="\$\{DSH_VERSION:-([^}"]+)\}"', text, re.M)
+    if match is None:
+        match = re.search(r'^DSH_VERSION=([^\s#]+)', text, re.M)
+    if match is None:
+        return DEFAULT_DSH_VERSION
+    value = match.group(1).strip().strip('"\'')
+    return value or DEFAULT_DSH_VERSION
 
 
 def package_dirs(node_modules):
@@ -196,11 +225,13 @@ def drain(command, sink):
     return h.hexdigest(), size
 
 
-def bake_bundled_plugins(target, overrides, bundles):
+def bake_bundled_plugins(target, overrides, bundles, dsh_version=None):
     """应用仓库 overrides，并按当前 DSH 运行环境的插件白名单重建 manifest 条目。
 
     返回需要从 node_modules 删除的插件名集合；manifest 写回由调用方负责。
     """
+    if not dsh_version:
+        dsh_version = current_dsh_version()
     # 仓库内的受控覆写：修正内置插件缺陷，每次打包时覆盖同样的 extras 版本。
     if os.path.isdir(overrides):
         apply_overrides(target, overrides)
@@ -240,7 +271,9 @@ def bake_bundled_plugins(target, overrides, bundles):
         if key.rsplit("@", 1)[0] in keep_names
     }
     bundles["compat"] = compat
-    dsh_version = bundles.get("dshVersion")
+    # extras 的 manifest 可能由旧版运行时导出；当前构建实际打包的 DSH 版本以
+    # runtime/build-runtime.sh 为准，否则新引擎会把内置插件按旧的上界拒载。
+    bundles["dshVersion"] = dsh_version
     entries = bundles["bundles"]
 
     def add_compat(name, version):
@@ -284,6 +317,15 @@ def bake_bundled_plugins(target, overrides, bundles):
             existing["version"] = version
         add_compat(name, version)
 
+    # 所有保留的插件都获得当前 DSH 精确版本豁免：extras 里大量第三方/本地包
+    # 的 engines.dsh 上界写死在旧版本，只有 compatibility.json 豁免能让它们在
+    # 新引擎里继续加载（dsh-go 原生界面的 dshGo 清单也依赖 bundle 被接受）。
+    for entry in entries + non_entries:
+        name = entry.get("name")
+        version = entry.get("version")
+        if isinstance(name, str) and isinstance(version, str):
+            add_compat(name, version)
+
     present = {entry.get("name") for entry in entries}
     missing = sorted(keep_bundles - present)
     if missing:
@@ -305,6 +347,7 @@ def main():
     ap.add_argument("extras", help="extras.tar.xz with opt/dsh-go/bundled")
     args = ap.parse_args()
 
+    dsh_version = current_dsh_version()
     runtime_dir = os.path.abspath(args.runtime_assets)
     with open(os.path.join(runtime_dir, "manifest.json"), "rb") as f:
         manifest = json.load(f)
@@ -346,7 +389,7 @@ def main():
             bundles = json.load(f)
 
         overrides = os.path.join(os.path.dirname(os.path.abspath(__file__)), "overrides")
-        removed_names = bake_bundled_plugins(target, overrides, bundles)
+        removed_names = bake_bundled_plugins(target, overrides, bundles, dsh_version)
         with open(manifest_path, "w", encoding="utf-8") as f:
             json.dump(bundles, f, ensure_ascii=False, indent=1)
             f.write("\n")
@@ -364,7 +407,7 @@ def main():
         ]
         write_skill_fingerprints(target)
         print(
-            f"bake_extras: {len(skills)} skills, {len(bundles.get('bundles', []))} bundles, "
+            f"bake_extras: DSH {dsh_version}, {len(skills)} skills, {len(bundles.get('bundles', []))} bundles, "
             f"{len(bundles.get('nonBundles', []))} non-bundle plugins, "
             f"{len(bundles.get('nativePlugins', []))} native plugins",
             flush=True,

@@ -23,6 +23,7 @@
 | 17 | App 启动时内置技能/插件安装日志混入 stdout，`local-web-profile` 14 例中 10 例失败 | `local-web.mjs` 接线 `installBundledContent` 时用默认 logger（console） | logger 改写 stderr；同时保留 `package.json` 原权限（`chmod`，防 umask 0077 削成 0600） |
 | 18 | `local-web-profile` 测试在测试前缀下读到宿主 `/opt/dsh-go/bundled`，安装 388 个技能 | `bundled-content.mjs` 把 `bundleRoot` 默认写成绝对路径 | 默认值改为模块同级的 `bundled/`（设备上仍是 `/opt/dsh-go/bundled`） |
 | 19 | `host-terminal` 桥能力测试失败：引擎 helpers 未加载 | 融合清单漏拷上游 `runtime/tests/fixtures/host-terminal-engine/node_modules/` 4 个文件 | 从上游补齐该 fixture |
+| 20 | 角色卡、APK、番茄作家三个 dsh-go 原生插件（dshGo UI 入口）在 DSH 0.3.0-rc.2 下整包被跳载，面板/输入框按钮全部消失 | extras 的 `bundled/manifest.json` 仍写 `dshVersion=0.3.0-rc.1`、`compat` 只豁免 rc.1，而三个本地插件 `engines.dsh` 是 `<0.3.0-0`（排除 rc 预发布），bake 直接用 extras 的值 | `ci/bake_extras.py` 改为从 `runtime/build-runtime.sh` 读取 `DSH_VERSION`，重写 manifest 的 `dshVersion` 并为所有保留插件追加当前版本的 compat 豁免；`local-dshcard` 的 `engines.dsh` 补上 0.3 范围；新增 `runtime/tests/test_bake_extras.py` 回归 |
 
 ## 环境性（非代码缺陷）
 
