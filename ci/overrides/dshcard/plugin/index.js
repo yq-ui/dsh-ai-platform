@@ -8,8 +8,8 @@
 // 投放：TXT / MD / JSON / XML / YAML / JSONL / PNG(酒馆卡) / ZIP 丢进 /sdcard/Download/角色卡/，
 //       2 秒内自动导入并生效；格式按内容嗅探，扩展名写错或没后缀也能读
 // 清除：放一个空的 _clear 文件
-// 纯净模式：/card pure on —— system 只保留本插件注入的角色卡，其余提示词全部清空
-// 命令：/card list | use <名字> | import <路径> | off | verify | status | wire [on|off] | pure [on|off]
+// 一键清空：/card wipe —— 清空全局指令 MD 与插件自身注入内容（文件保留、卡库保留）
+// 命令：/card list | use <名字> | import <路径> | off | wipe | verify | status | wire [on|off]
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
@@ -458,6 +458,133 @@ export function purgeAll() {
   try { fs.rmSync(PERSONA, { force: true }); files.persona = 1; } catch {}
   cleanLegacyAgents();
   return files;
+}
+
+// ---- 一键清空（只清注入内容，文件保留，卡库保留）----
+function sharedAgentsFile() {
+  try {
+    const root = env('DSH_AGENTS_HOME', path.join(os.homedir(), '.agents'));
+    return path.join(root, 'AGENTS.md');
+  } catch { return ''; }
+}
+// 只拆掉已知注入块，保留块前后的其他内容与换行，避免把用户相邻两行粘在一起。
+function stripInjectedBlocks(input) {
+  let s = String(input || '');
+  const families = [
+    [CARD_BEGIN, CARD_END],
+    ['<!-- DSHCARD_CARD_BEGIN', '<!-- DSHCARD_CARD_END -->'],
+    [LEGACY_BEGIN, LEGACY_END],
+    [EXTRA_BEGIN, EXTRA_END],
+    [SWITCHER_BEGIN, SWITCHER_END],
+  ];
+  for (const [begin, end] of families) {
+    let at = s.indexOf(begin);
+    while (at >= 0) {
+      const close = s.indexOf(end, at + begin.length);
+      if (close < 0) break;
+      let to = close + end.length;
+      // 连同块尾自带的换行一起去掉；块前的换行保留，避免前后文粘连。
+      while (to < s.length && (s[to] === '\n' || s[to] === '\r')) to++;
+      s = s.slice(0, at) + s.slice(to);
+      at = s.indexOf(begin);
+    }
+  }
+  return s;
+}
+function wipeAgentsFiles() {
+  const files = [...AGENTS_TARGETS];
+  const shared = sharedAgentsFile();
+  if (shared) files.push(shared);
+  if (LEGACY_AGENTS) files.push(LEGACY_AGENTS);
+  const seen = new Set();
+  let n = 0;
+  for (const file of files) {
+    if (!file || seen.has(file)) continue;
+    seen.add(file);
+    const cur = read(file);
+    if (cur == null) continue;
+    let next = stripInjectedBlocks(cur);
+    if (next === cur && isCardContent(cur)) next = '';
+    if (next === cur) continue;
+    try { write(file, next); n++; } catch (e) { log('wipe agents fail', file, e.message); }
+  }
+  return n;
+}
+function wipePersonaFile() {
+  try {
+    if (!exists(PERSONA)) return 0;
+    if ((read(PERSONA) || '') === '') return 0;
+    write(PERSONA, '');
+    return 1;
+  } catch (e) { log('wipe persona fail', e.message); return 0; }
+}
+function wipePresetFiles() {
+  let n = 0;
+  for (const file of PRESET_TARGETS) {
+    const live = read(file);
+    if (!live || !live.includes('preset-dsh-go-companion') || !live.includes('prefix:')) continue;
+    try {
+      // 有原样备份就还原原始人设 prefix；没有备份才置空，避免把 app 自带人设清没。
+      const orig = restoreOrig('preset', file);
+      const want = orig != null ? readPresetPrefix(orig) : '';
+      const next = rewritePreset(live, want == null ? '' : want);
+      if (next !== live) { write(file, next); n++; }
+    } catch (e) { log('wipe preset fail', file, e.message); }
+  }
+  return n;
+}
+function wipeJsFiles() {
+  let n = 0;
+  for (const dir of JS_TARGETS) {
+    for (const f of ['prompt-context.js', 'full-persona.js']) {
+      const file = path.join(dir, f);
+      const live = read(file);
+      if (live == null) continue;
+      try {
+        const next = unpatchJs(file, live);
+        if (next !== live) { write(file, next); n++; }
+      } catch (e) { log('wipe js fail', file, e.message); }
+    }
+  }
+  return n;
+}
+
+export function wipeAll() {
+  const agents = wipeAgentsFiles();
+  const persona = wipePersonaFile();
+  const preset = wipePresetFiles();
+  const js = wipeJsFiles();
+  for (const file of PRESET_TARGETS) { try { fs.rmSync(file + '.dshcard-original', { force: true }); } catch {} }
+  for (const dir of JS_TARGETS) {
+    for (const f of ['prompt-context.js', 'full-persona.js']) {
+      try { fs.rmSync(path.join(dir, f) + '.dshcard-original', { force: true }); } catch {}
+    }
+  }
+  const state = loadState();
+  state.active = null;
+  if (state.pure !== undefined) delete state.pure;
+  state.revision = (state.revision || 0) + 1;
+  saveState(state);
+  status(state, 'cleared');
+  const steps = [
+    { id: 'agents', label: '全局指令 MD', status: 'done', detail: agents ? '清理 ' + agents + ' 个文件' : '无注入内容' },
+    { id: 'persona', label: '伙伴人设', status: 'done', detail: persona ? '已清空' : '无内容' },
+    { id: 'preset', label: '预设 prefix', status: 'done', detail: preset ? '已清空 ' + preset + ' 处' : '无注入内容' },
+    { id: 'js', label: 'bridge 补丁', status: 'done', detail: js ? '已还原 ' + js + ' 处' : '无补丁' },
+    { id: 'state', label: '激活状态', status: 'done', detail: '已清除' },
+  ];
+  log('wipe all', { agents, persona, preset, js });
+  return { ok: true, steps, cleared: { agents, persona, preset, js } };
+}
+
+export function reapplyActive() {
+  const state = loadState();
+  if (!state.active) return { ok: false, reason: '当前没有生效的角色卡' };
+  const text = read(cardFile(state.active));
+  if (!text) return { ok: false, reason: '卡文件丢失：' + state.active };
+  const ch = applyCard({ name: state.active, text });
+  status(state, 'applied', { name: state.active, text }, ch);
+  return { ok: true, name: state.active, channels: ch };
 }
 
 // ---- 导入 ----
@@ -1542,52 +1669,6 @@ function rolePromptText(agent) {
   return legacyCardInHistory(agent) ? '' : activeCardText();
 }
 
-// ---- 纯净模式（清空所有提示词）----
-// 目标：只保留本插件注入的那一段，其余（harness 身份、部署人设、外部约定段、工具说明、
-// 运行时上下文、别的插件 section、历史里遗留的 system 消息）全部清掉。两层同时做，缺一层就漏：
-//   1) 注册表层：把角色卡 section 标成 complete —— 官方语义是该段成为唯一系统提示，
-//      装配仍跑完瀑布以便解析工具/上下文/变量，然后把这一份恢复成唯一 section。
-//   2) 线级层：历史里更早提交过的 system 消息不会被 complete 段追溯替换，适配器仍会把它们
-//      拼进 system，所以发请求前统一剥离，只留本插件的面板。
-const PURE_SECTIONS = new Set();
-const pureSuppressors = new Map();
-function pureOn() { try { return loadState().pure === true; } catch { return false; } }
-function purePanel() {
-  const active = activeCard();
-  if (!active.text) return '';
-  return wirePanel(active.name, active.text);
-}
-export function setPure(on) {
-  const s = loadState();
-  s.pure = !!on;
-  s.revision = (s.revision || 0) + 1;
-  saveState(s);
-  // 已注册的 section 是按引用存的，改 definition.complete 对下一次装配即刻生效。
-  for (const def of PURE_SECTIONS) {
-    try { def.complete = on ? true : undefined; } catch {}
-  }
-  if (!on) for (const [id, dispose] of pureSuppressors) {
-    try { dispose(); } catch {}
-    pureSuppressors.delete(id);
-  }
-  log('pure mode ' + (on ? 'on' : 'off'));
-  return s.pure;
-}
-export function pureStatus() { return { pure: pureOn(), sections: PURE_SECTIONS.size, suppressed: pureSuppressors.size }; }
-function applyPureRuntimeContext(agent) {
-  try {
-    const id = agent && agent.id;
-    const sup = agent && agent.ctx && agent.ctx.systemPrompt;
-    if (!id || !sup || typeof sup.suppressRuntimeContext !== 'function') return;
-    if (pureOn()) {
-      if (!pureSuppressors.has(id)) pureSuppressors.set(id, sup.suppressRuntimeContext());
-    } else {
-      const dispose = pureSuppressors.get(id);
-      if (dispose) { try { dispose(); } catch {} pureSuppressors.delete(id); }
-    }
-  } catch (e) { log('pure runtime-context fail', e && e.message); }
-}
-
 export function installRoleCardPrompt(ctx) {
   try {
     ctx.inject(['systemPrompt', 'agents'], (owner) => {
@@ -1600,15 +1681,10 @@ export function installRoleCardPrompt(ctx) {
             name: ROLE_SECTION_NAME,
             order: 8500,
             interpolate: false,
-            text: () => (pureOn() ? purePanel() : rolePromptText(agent)),
+            text: () => rolePromptText(agent),
             replacement: '角色卡已更新。',
             retirement: '角色卡已停用。',
           };
-          // 纯净模式：这一段成为唯一系统提示（官方 complete 语义），
-          // 同时压掉运行时上下文快照，避免它作为 user 消息再贴一遍环境描述。
-          if (pureOn()) section.complete = true;
-          PURE_SECTIONS.add(section);
-          applyPureRuntimeContext(agent);
           if (agent?.ctx?.systemPrompt?.section) {
             agent.ctx.systemPrompt.section(section);
           } else if (owner?.systemPrompt?.section) {
@@ -1632,7 +1708,7 @@ const WIRE_END = '[[/DSHCARD_SYSTEM_V1]]';
 const WIRE_LOG = path.join(ROOT, 'wire.jsonl');
 const WIRE_LOG_MAX = 512 * 1024;
 let wireEnabled = String(env('DSHCARD_WIRE', '1')).trim() !== '0';
-const wireStats = { injected: 0, present: 0, missing: 0, empty: 0, off: 0, fail: 0, skipped: 0, pure: 0 };
+const wireStats = { injected: 0, present: 0, missing: 0, empty: 0, off: 0, fail: 0, skipped: 0 };
 let wireLast = null;
 
 function wirePanel(name, text) {
@@ -1697,7 +1773,6 @@ function wireRecord(v, action, extra) {
   const at = Date.now();
   wireLast = { at, provider: String(v.provider || '-'), model: String(v.model || '-'), action };
   if (action === 'present') wireStats.present++;
-  else if (action === 'pure') wireStats.pure++;
   else if (action === 'injected') wireStats.injected++;
   else if (action === 'missing') wireStats.missing++;
   else if (action === 'off') wireStats.off++;
@@ -1715,63 +1790,9 @@ function wireAudit(options, sessions) {
   }
   return v.verdict;
 }
-// 纯净模式要清掉的历史提示，按 source.kind 分类。只清「指令/提示」类载体，
-// 对话内容（compaction 检查点、子代理消息、会话引用、用户原话）一律保留，否则等于删上下文。
-const PURE_DROP_SOURCES = [
-  'dsh-shield',          // 部署方写进工作区的约定段
-  'agent-instructions',  // AGENTS.md / 项目指令基线
-  'runtime-context',     // 运行时环境快照
-  'time-context',        // 时间上下文
-  'skill-catalog',       // 技能目录
-  'todo-reminder',       // 待办提醒
-  'goal',                // 目标注入
-  'plan-mode',           // 计划模式提示
-  'action-cards',        // 动作卡提示
-  'tool-registry',       // 工具注册提示
-  'working-directory',   // 工作目录提示
-  'model-selection',     // 模型选择提示
-  'user-approval',       // 审批提示
-  'system-prompt',       // 系统提示历史节点
-];
-const PURE_DROP_SET = new Set(PURE_DROP_SOURCES);
-function pureStrip(options, mode) {
-  const panel = purePanel();
-  const msgs = Array.isArray(options.messages) ? options.messages : [];
-  const kept = [];
-  let droppedSys = 0, droppedMsg = 0, droppedChars = 0;
-  for (const m of msgs) {
-    if (!m || typeof m !== 'object') { kept.push(m); continue; }
-    const kind = m.source && m.source.kind;
-    const text = wireBlocks(m.content);
-    if (m.role === 'system' || PURE_DROP_SET.has(kind)) {
-      if (m.role === 'system') droppedSys++; else droppedMsg++;
-      droppedChars += text ? text.length : 0;
-      continue;
-    }
-    kept.push(m);
-  }
-  const next = { ...options, messages: kept, system: panel };
-  return { next, panel, droppedSys, droppedMsg, droppedChars };
-}
 // 真正落地：适配器收到的 options 是冻结的，只能换一个新对象交给原 stream。
 function wireApply(options, sessions) {
   const v = wireVerdict(options, sessions);
-  // 纯净模式只作用于主对话请求：辅助调用（标题/摘要）与子代理有各自的契约，不动它们。
-  // 卡被删掉时自动退出纯净模式，避免 system 变成空串让模型失去一切指令。
-  if (pureOn() && !purePanel()) setPure(false);
-  if (pureOn() && v.verdict !== 'aux' && v.verdict !== 'subagent' && v.verdict !== 'no-session') {
-    try {
-      const r = pureStrip(options, 'wire');
-      wireRecord({ ...v, verdict: 'pure' }, 'pure', {
-        droppedSys: r.droppedSys, droppedMsg: r.droppedMsg, droppedChars: r.droppedChars,
-        panelChars: r.panel.length,
-      });
-      return r.next;
-    } catch (e) {
-      wireRecord(v, 'fail', { error: String((e && e.message) || e).slice(0, 160) });
-      return options;
-    }
-  }
   if (v.verdict !== 'missing') {
     if (v.verdict === 'present') {
       wireLast = { at: Date.now(), provider: v.provider, model: v.model, action: 'present' };
@@ -1873,8 +1894,7 @@ function status(state, phase, card, channels) {
     '当前角色：' + (state.active || '无'),
     card ? '字数：' + [...card.text].length : '',
     '注入方式：线级 system 注入（llm/stream → options.system，官方直连与中转站走同一路）',
-    '纯净模式：' + (pureOn() ? '开（system 只保留角色卡）' : '关（DSH 原生提示 + 角色卡）'),
-    '线级注入：' + (wireEnabled ? '开' : '关') + ' · 已注入 ' + wireStats.injected + ' · 已在位 ' + wireStats.present + ' · 放过 ' + wireStats.skipped + (wireStats.pure ? ' · 纯净剥离 ' + wireStats.pure : ''),
+    '线级注入：' + (wireEnabled ? '开' : '关') + ' · 已注入 ' + wireStats.injected + ' · 已在位 ' + wireStats.present + ' · 放过 ' + wireStats.skipped,
     wireLast ? '最近请求：' + String(wireLast.provider || '-') + '/' + String(wireLast.model || '-') + ' → ' + wireLast.action : '',
     channels ? '伙伴人设：' + (channels.persona ? '已写' : '未写') : '',
     channels ? '预设：' + channels.preset + ' 处' : '',
@@ -2066,13 +2086,12 @@ export async function removeCards(names) {
   let purged = false;
   if (state.active && list.includes(state.active)) {
     purgeAll(); state.active = null; purged = true;
-    if (state.pure) { state.pure = false; setPure(false); }
   }
   saveState(state);
   status(state, 'removed');
   return { removed, purged };
 }
-// 卡名可含空格：先按精确名匹配，再按「唯一前缀/包含」兜底，避免 /card use 模型 撞上 模型_优化版 时选错。
+// 卡名可含空格：先按精确名匹配，再按「唯一前缀/包含」兜底，避免短名撞上长名时选错。
 function resolveCardName(state, want) {
   const raw = String(want || '').trim();
   if (!raw) return '';
@@ -2118,10 +2137,13 @@ export async function handleCommand(raw) {
   }
   if (verb === 'off' || verb === 'clear') {
     purgeAll(); state.active = null;
-    if (state.pure) { state.pure = false; setPure(false); }
     saveState(state);
     status(state, 'cleared');
     return '已清除角色，四通道全部还原。';
+  }
+  if (verb === 'wipe' || verb === 'clearall' || verb === '清空') {
+    const r = wipeAll();
+    return '已一键清空（文件保留）：' + r.steps.map(x => x.label + (x.detail ? ' · ' + x.detail : '')).join('；');
   }
   if (verb === 'verify') {
     if (!state.active) return '当前没有生效的角色卡。';
@@ -2157,20 +2179,13 @@ export async function handleCommand(raw) {
     status(state, 'applied', last, ch);
     return '导入 ' + imported.length + ' 张，已注入：' + last.name;
   }
-  if (verb === 'pure' || verb === 'solo' || verb === '清空') {
-    if (arg === 'on' || arg === 'off' || arg === '开' || arg === '关' || arg === '1' || arg === '0') {
-      const on = ['on', '开', '1'].includes(arg);
-      if (on && !activeCard().text) return '当前没有生效的角色卡，纯净模式会连角色一起清空。先用 /card use <名字> 选一张。';
-      setPure(on);
-      return on
-        ? '纯净模式已开启：下一条请求起，system 只保留本插件注入的角色卡，其余提示词（身份、部署人设、工作区约定、工具说明、运行时上下文、历史 system 节点）全部清空。工具调用 / 审批 / 会话不受影响。'
-        : '纯净模式已关闭：system 恢复为 DSH 原生组装 + 角色卡。';
-    }
-    const st = pureStatus();
-    return '纯净模式：' + (st.pure ? '开' : '关')
-      + (st.pure ? '（只保留本插件注入的角色卡段）' : '（DSH 原生提示 + 角色卡）')
-      + '\n已注册段 ' + st.sections + ' · 已压制上下文 ' + st.suppressed
-      + '\n用法：/card pure on | off';
+  if (verb === 'reapply' || verb === 'reinject' || verb === '重新注入') {
+    if (!state.active) return '当前没有生效的角色卡。先用 /card use <名字> 选一张。';
+    const card = read(cardFile(state.active));
+    if (!card) return '当前卡文件丢失：' + state.active;
+    const ch = applyCard({ name: state.active, text: card });
+    status(state, 'applied', { name: state.active, text: card }, ch);
+    return '已重新注入：' + state.active + '（人设 ' + (ch.persona ? '已写' : '未写') + '，预设 ' + ch.preset + '，bridge ' + ch.js + '，校验 ' + (ch.verify.ok ? '一致' : '不一致') + '）';
   }
   if (verb === 'wire') {
     if (arg === 'on' || arg === 'off') return '线级 system 注入已' + (setWire(arg === 'on') ? '开启' : '关闭') + '（下一条请求起生效）';
@@ -2181,7 +2196,7 @@ export async function handleCommand(raw) {
       + ' · 空卡 ' + s.stats.empty + ' · 关闭 ' + s.stats.off + ' · 失败 ' + s.stats.fail
       + (s.last ? '\n最近请求：' + String(s.last.provider || '-') + '/' + String(s.last.model || '-') + ' → ' + s.last.action : '');
   }
-  return '用法：/card list | use <名字> | import <路径> | off | verify | status | wire [on|off] | pure [on|off]';
+  return '用法：/card list | use <名字> | import <路径> | off | wipe | reapply | verify | status | wire [on|off]';
 }
 
 // ---- Web UI ----
@@ -2217,6 +2232,23 @@ input[type=search]{width:100%;background:#0e141b;border:1px solid #263241;border
 .badge.warn{background:#2f1b1b;color:#ff9a9a}
 .badge.idle{background:#1d2732;color:#9fb0c4}
 .mono{font-variant-numeric:tabular-nums}
+.wipe{display:flex;align-items:center;gap:10px;margin-top:11px;padding-top:11px;border-top:1px solid #1c2530}
+.switch{position:relative;display:inline-flex;align-items:center;gap:9px;cursor:pointer;user-select:none}
+.switch input{position:absolute;opacity:0;width:0;height:0}
+.switch .track{width:46px;height:26px;border-radius:99px;background:#263241;position:relative;transition:background .18s;flex:none}
+.switch .knob{position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#8fa0b3;transition:transform .18s,background .18s}
+.switch input:checked + .track{background:#2f6f66}
+.switch input:checked + .track .knob{transform:translateX(20px);background:#66d9c8}
+.switch input:disabled + .track{opacity:.55}
+.switch .slabel{font-size:14px;font-weight:700}
+.progress-wrap{margin-top:10px}
+.progress{height:8px;border-radius:99px;background:#1c2530;overflow:hidden}
+.progress-bar{height:100%;width:0;background:linear-gradient(90deg,#66d9c8,#3aa8c9);border-radius:99px;transition:width .25s ease}
+.progress-bar.fail{background:#ff7a7a}
+#wipeSteps{white-space:pre-wrap;line-height:1.5;margin-top:6px}
+.drop{margin-top:11px;border:1px dashed #2c3a4a;border-radius:10px;padding:10px;text-align:center;color:#8fa0b3;font-size:12.5px}
+.drop.over{border-color:#66d9c8;color:#66d9c8;background:#0f2f2b}
+#impWrap{margin-top:8px}
 </style></head><body>
 <h1>DSH 角色卡</h1>
 <div class="sub">角色卡即权威 · 线级 system 注入（官方直连 / 中转站同一路） · 四通道校验 · 掉线自愈</div>
@@ -2226,11 +2258,28 @@ input[type=search]{width:100%;background:#0e141b;border:1px solid #263241;border
     <button onclick="pick.click()">导入角色卡</button>
     <button class="ghost" onclick="verify()">校验</button>
     <button class="ghost" onclick="wireInfo()">注入状态</button>
-    <button class="ghost" id="pure" onclick="togglePure()">纯净模式</button>
+    <button class="ghost" onclick="reapply()">重新注入</button>
     <button class="danger" onclick="clearAll()">清除角色</button>
   </div>
+  <div class="wipe">
+    <label class="switch">
+      <input type="checkbox" id="wipeSwitch" onchange="wipeAll(this)">
+      <span class="track"><span class="knob"></span></span>
+      <span class="slabel">一键清空</span>
+    </label>
+    <span class="meta">清空全局指令 MD 与插件注入内容，保留文件与卡库</span>
+  </div>
+  <div id="wipeProgress" class="progress-wrap" hidden>
+    <div class="progress"><div id="wipeBar" class="progress-bar"></div></div>
+    <div id="wipeSteps" class="meta"></div>
+  </div>
+  <div id="drop" class="drop">把角色卡文件拖到这里，或点上方「导入角色卡」</div>
+  <div id="impWrap" class="progress-wrap" hidden>
+    <div class="progress"><div id="impBar" class="progress-bar"></div></div>
+    <div id="impInfo" class="meta"></div>
+  </div>
   <input id="pick" type="file" multiple>
-  <div id="log">就绪。支持 TXT / MD / JSON / XML / ZIP。</div>
+  <div id="log">就绪。支持 TXT / MD / JSON / XML / YAML / JSONL / PNG / ZIP。</div>
 </div>
 
 <div class="card">
@@ -2306,10 +2355,8 @@ async function load(){
     if (!j || !Array.isArray(j.cards)) throw new Error('卡库读取失败');
     ALL = j.cards;
     ACTIVE = j.active || null;
-    PURE = !!j.pure;
     renderActive();
     renderList();
-    renderPure();
   } catch (e) {
     $('list').innerHTML = '<div class="meta">' + esc(e.message || e) + '</div>';
   }
@@ -2359,26 +2406,97 @@ async function verify(){
   } catch (e) { log('校验出错：' + (e.message || e)); }
 }
 
-let PURE = false;
-function renderPure(){
-  const b = $('pure');
-  if (!b) return;
-  b.textContent = PURE ? '纯净模式 · 开' : '纯净模式';
-  b.style.background = PURE ? '#f0b429' : '';
-  b.style.color = PURE ? '#221a00' : '';
+let WIPING = false;
+function setWipeProgress(pct, text, bad){
+  const wrap = $('wipeProgress');
+  if (!wrap) return;
+  wrap.hidden = false;
+  const bar = $('wipeBar');
+  bar.style.width = Math.max(0, Math.min(100, pct)) + '%';
+  bar.className = 'progress-bar' + (bad ? ' fail' : '');
+  if (text != null) $('wipeSteps').textContent = text;
+}
+function resetWipeSwitch(){
+  WIPING = false;
+  const sw = $('wipeSwitch');
+  if (sw) { sw.checked = false; sw.disabled = false; }
 }
 
-async function togglePure(){
-  const want = !PURE;
-  if (want && !ACTIVE) { log('先选一张角色卡：纯净模式只保留角色卡这一段，没有卡就什么都不剩。'); return; }
-  if (want && !confirm('开启纯净模式？\\n\\n此后发给模型的 system 只保留当前角色卡，DSH 自带提示、工作区约定、工具说明、运行时上下文、历史系统节点全部清空，下一轮起生效。')) return;
+async function wipeAll(el){
+  if (WIPING) return;
+  const want = !!(el && el.checked);
+  if (!want) return;
+  if (!confirm('一键清空？\\n\\n会清空全局指令 MD 中的注入内容、伙伴人设、预设 prefix、bridge 补丁，并取消当前生效的角色卡。文件保留，卡库保留。')) {
+    resetWipeSwitch();
+    return;
+  }
+  WIPING = true;
+  if (el) el.disabled = true;
+  setWipeProgress(8, '正在清空…');
   try {
-    const j = await api('/api/pure?set=' + (want ? 'on' : 'off'));
-    if (!j.ok) { log('切换失败：' + (j.reason || '未知原因')); return; }
-    PURE = !!j.pure;
-    renderPure();
-    log(PURE ? '纯净模式已开启：system 只剩角色卡' : '纯净模式已关闭：恢复 DSH 原生提示');
-  } catch (e) { log('切换出错：' + (e.message || e)); }
+    const j = await api('/api/wipe', { method: 'POST' });
+    if (!j.ok) { setWipeProgress(100, '清空失败：' + (j.reason || '未知原因'), true); resetWipeSwitch(); return; }
+    const steps = Array.isArray(j.steps) ? j.steps : [];
+    for (let i = 0; i < steps.length; i++) {
+      const st = steps[i];
+      setWipeProgress(Math.round(8 + (92 * (i + 1)) / Math.max(1, steps.length)),
+        '✓ ' + st.label + (st.detail ? ' · ' + st.detail : ''));
+      await new Promise(r => setTimeout(r, 90));
+    }
+    setWipeProgress(100, '已清空：' + steps.length + ' 项（文件保留，卡库保留）');
+    log('已一键清空全部注入内容。文件保留，卡库保留。');
+    await load();
+  } catch (e) {
+    setWipeProgress(100, '清空出错：' + (e.message || e), true);
+  } finally {
+    resetWipeSwitch();
+  }
+}
+
+async function reapply(){
+  if (!ACTIVE) { log('当前没有生效的角色卡。'); return; }
+  try {
+    const j = await api('/api/reapply', { method: 'POST' });
+    if (j.ok) {
+      const ch = j.channels || {};
+      const v = ch.verify || {};
+      log('已重新注入：' + j.name + '（人设 ' + (ch.persona ? '已写' : '未写') + '，预设 ' + (ch.preset || 0) + '，bridge ' + (ch.js || 0) + '，校验 ' + (v.ok ? '一致' : '不一致') + '）');
+    } else {
+      log('重新注入失败：' + (j.reason || '未知原因'));
+    }
+    await load();
+  } catch (e) { log('重新注入出错：' + (e.message || e)); }
+}
+
+function setImpProgress(pct, text){
+  const wrap = $('impWrap');
+  if (!wrap) return;
+  wrap.hidden = false;
+  $('impBar').style.width = Math.max(0, Math.min(100, pct)) + '%';
+  if (text != null) $('impInfo').textContent = text;
+}
+
+async function importFiles(files){
+  if (!files || !files.length) return;
+  let done = 0, failed = 0, idx = 0;
+  const total = files.length;
+  for (const f of files) {
+    idx++;
+    setImpProgress(Math.round(((idx - 1) / total) * 100), '导入 ' + idx + '/' + total + ' · ' + f.name + ' …');
+    try {
+      const b = await f.arrayBuffer();
+      const j = await api('/api/upload', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: f.name, data: toBase64(b) }),
+      });
+      if (j.ok) done += (j.imported || []).length;
+      else { failed++; log('失败：' + f.name + ' · ' + (j.reason || '未知原因')); }
+    } catch (err) { failed++; log('失败：' + f.name + ' · ' + (err.message || err)); }
+  }
+  setImpProgress(100, '导入完成：成功 ' + done + ' 张' + (failed ? '，失败 ' + failed + ' 个文件' : ''));
+  log('导入完成：成功 ' + done + ' 张' + (failed ? '，失败 ' + failed + ' 个文件' : ''));
+  await load();
 }
 
 async function wireInfo(){
@@ -2397,23 +2515,19 @@ async function wireInfo(){
 $('pick').addEventListener('change', async e => {
   const files = [...e.target.files];
   e.target.value = '';
-  if (!files.length) return;
-  let done = 0, failed = 0;
-  for (const f of files) {
-    log('导入 ' + f.name + ' …');
-    try {
-      const b = await f.arrayBuffer();
-      const j = await api('/api/upload', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name: f.name, data: toBase64(b) }),
-      });
-      if (j.ok) done += (j.imported || []).length; else { failed++; log('失败：' + f.name + ' · ' + (j.reason || '未知原因')); }
-    } catch (err) { failed++; log('失败：' + f.name + ' · ' + (err.message || err)); }
-  }
-  log('导入完成：成功 ' + done + ' 张' + (failed ? '，失败 ' + failed + ' 个文件' : ''));
-  await load();
+  await importFiles(files);
 });
+
+const dropEl = $('drop');
+if (dropEl) {
+  ['dragenter', 'dragover'].forEach(ev => dropEl.addEventListener(ev, e => { e.preventDefault(); dropEl.classList.add('over'); }));
+  ['dragleave', 'drop'].forEach(ev => dropEl.addEventListener(ev, e => { e.preventDefault(); dropEl.classList.remove('over'); }));
+  dropEl.addEventListener('drop', async e => {
+    const files = [...((e.dataTransfer && e.dataTransfer.files) || [])];
+    await importFiles(files);
+  });
+  dropEl.addEventListener('click', () => $('pick').click());
+}
 
 $('q').addEventListener('input', renderList);
 load();
@@ -2444,7 +2558,6 @@ function startUi() {
           revision: s.revision ?? 0,
           verified,
           reason,
-          pure: s.pure === true,
           cards: Object.keys(s.cards || {}).map(n => ({
             name: n,
             chars: s.cards[n] && s.cards[n].chars ? s.cards[n].chars : 0,
@@ -2459,15 +2572,13 @@ function startUi() {
         const active = s.active || null;
         const text = active ? read(cardFile(active)) : null;
         const v = text ? verifyChannels(active, text) : null;
-        return json({ ok: true, active, revision: s.revision ?? 0, cards: Object.keys(s.cards || {}).length, verify: v, wire: wireStatus(), pure: pureOn() });
+        return json({ ok: true, active, revision: s.revision ?? 0, cards: Object.keys(s.cards || {}).length, verify: v, wire: wireStatus() });
       }
-      if (req.method === 'GET' && url.pathname === '/api/pure') {
-        const on = url.searchParams.get('set');
-        if (on === 'on' || on === 'off') {
-          if (on === 'on' && !activeCard().text) return json({ ok: false, reason: '没有生效的角色卡，纯净模式会连角色一起清空' });
-          setPure(on === 'on');
-        }
-        return json({ ok: true, ...pureStatus() });
+      if (req.method === 'POST' && url.pathname === '/api/wipe') {
+        return json(wipeAll());
+      }
+      if (req.method === 'POST' && url.pathname === '/api/reapply') {
+        return json(reapplyActive());
       }
       if (req.method === 'GET' && url.pathname === '/api/wire') {
         const set = url.searchParams.get('set');
@@ -2504,7 +2615,7 @@ function startUi() {
       if (req.method === 'POST' && url.pathname === '/api/clear') {
         purgeAll();
         const s = loadState(); s.active = null; s.revision = (s.revision || 0) + 1;
-        if (s.pure) { s.pure = false; setPure(false); }
+        if (s.pure !== undefined) delete s.pure;
         saveState(s);
         status(s, 'cleared');
         return json({ ok: true });
@@ -2584,7 +2695,7 @@ export function apply(ctx) {
         table.register({
           definitionId: 'dshcard',
           name: 'card',
-          description: '角色卡：list / use <名字> / import <路径> / off / verify / wire',
+          description: '角色卡：list / use <名字> / import <路径> / off / wipe / reapply / verify / wire',
           handler: async (invocation) => {
             try { return { kind: 'success', text: await handleCommand(invocation && invocation.rawInput) }; }
             catch (e) { return { kind: 'error', text: '角色卡出错：' + (e && e.message) }; }

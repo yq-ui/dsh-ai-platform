@@ -45,6 +45,7 @@ KEEP_BUNDLES = {
     "local-dsh-apk",
     "local-dshcard",
     "local-fanqie-writer",
+    "yeqiu-armor",
 }
 # 非 bundle 插件：image-motion 和 prompt-inject 由 bundled-content.mjs 的
 # cordis.patch.yml 插入行按包名加载；dshcard 是角色卡插件本体（按文件路径插入）。

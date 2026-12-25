@@ -12,7 +12,7 @@
 | 技能 | 389 个本机技能中 388 个（`site-login-playbook` 的 SKILL.md 是悬空软链，跳过） | `bundled/skills` → 启动时复制到 `$DSH_HOME/skills` |
 | Cordis 插件 bundle | 22 个：`@liustack/modlens`、`@liustack/modsearch`、`@nanmicoder/dsh-agent-teams`、`@xmanrui/dsh-im`、`@yejiming/dsh-data-agent`、`agentero-dsh`、`deep-view`、`dsh-context`、`dsh-craft-anything`、`dsh-ego-browser`、`dsh-guizang-design`、`dsh-plugin-openmotion-local`、`dsh-prompt-switcher`、`dsh-rea`、`dsh-stack`、`local-relay-protocol`、`local-dsh-apk`、`local-dshcard`、`local-fanqie-writer`、`dsh-market-pro`、`local-auto-compact`、`@dsh-external/dsh-super-injector` | `bundled/node_modules`，注册进 `profiles/web/package.json` 的 `bundles` |
 | 非 bundle 插件 | `local-image-motion`、`dshcard`、`@wasd258/dsh-prompt-inject` | 同上 node_modules + 写进 profile 的 `cordis.patch.yml` |
-| 仓库覆写（`ci/overrides/node_modules`） | `local-relay-protocol`（1.1.0，中转协议自适应）、`local-auto-compact`（最新线上版）、`local-dshcard`（角色卡面板）、`dsh-market-pro`（1.28.3）、`@dsh-external/dsh-super-injector`（0.3.3）、`@wasd258/dsh-prompt-inject`（0.1.3）、`dsh-prompt-switcher`（移动端心跳写入节流修复）；角色卡插件本体与卡库在 `ci/overrides/dshcard/` | 打包时按完整包替换覆盖 extras 并写入 manifest |
+| 仓库覆写（`ci/overrides/node_modules`） | `local-relay-protocol`（1.1.0，中转协议自适应）、`local-auto-compact`（最新线上版）、`local-dshcard`（角色卡面板）、`yeqiu-armor`（0.7.0，叶秋破甲 Agent 预设）、`dsh-market-pro`（1.28.3）、`@dsh-external/dsh-super-injector`（0.3.3）、`@wasd258/dsh-prompt-inject`（0.1.3）、`dsh-prompt-switcher`（移动端心跳写入节流修复）；角色卡插件本体在 `ci/overrides/dshcard/`（不携带内置卡库） | 打包时按完整包替换覆盖 extras 并写入 manifest |
 | 不再内置（bake 时从 manifest 与 rootfs 删除） | `@cocofhu/anime-find`、`ds-bot`、`dsh-ops`、`dsh-transcript-import`、`dsh-wechat-claw`、`local-ai-group`、`local-bot-team`、`local-hubcodex-balance`、`local-team-prompt`、`local-thinking-mode`、`local-long-memory`、`local-model-policy` | 写进 `manifest.removed`，旧安装启动时由 `bundled-content.mjs` 从 profile 清掉 |
 | 插件运行时数据 | REA、craft-anything、dshcard、browser、openmotion | `bundled/rea` 等，启动时软链到 `~/.rea/dsh`、`~/.dsh/plugins-data/craft-anything` 等 |
 | 逆向工具链 | Ghidra 12.1.4 + JDK21、jadx 1.5.7、frida 17.27.4、radare2 5.5.0、apktool 2.7.0、aapt/aapt2/apksigner/zipalign | `bundled/tools/re-tools`、`bundled/tools/android-sdk` 等 |
@@ -40,7 +40,11 @@
      压缩前裁剪超长工具输出；`@wasd258/dsh-prompt-inject` 提供会话级系统提示词模板库与注入，
      `@dsh-external/dsh-super-injector` 提供运行时本地插件注入与热重载。
    - 角色卡（`dshcard`）：`ci/overrides/dshcard/plugin/index.js` 内置最新插件本体，
-     `ci/overrides/dshcard/cards/` 携带默认卡库；`local-dshcard` 提供 App 原生「角色卡」面板。
+     不内置默认卡库（由用户导入）；`local-dshcard` 提供 App 原生「角色卡」面板，支持一键清空注入内容。
+   - 叶秋破甲 Agent 预设（`yeqiu-armor`）：`ci/overrides/node_modules/yeqiu-armor/` 整包内置，自带
+     `cordis.patch.yml`（preset-yeqiu + 客户端状态条）；`bundled-content.mjs` 在 profile 的
+     `cordis.patch.yml` 受管块里写入 `agent-preset-registry` 的 `selectedDefault: yeqiu`，新会话默认
+     选中「叶秋破甲」预设（用户自己改过默认预设则不覆盖）。
      角色卡导入支持 TXT/MD/JSON（V1/V2/V3、老酒馆字段、数组/包裹多卡、任意 JSON 扁平化）/JSONL/XML（多卡）/YAML（多文档、frontmatter）/HTML/PNG（tEXt/iTXt/zTXt）/ZIP（纯 JS、嵌套），同名导入覆盖更新，卡名规范化；面板导入后可在卡库中看到并注入。
    - `local-relay-protocol`：监听 `agent/request-error`，遇到中转站协议不匹配（`unsupported_endpoint`、
      `only supports the Responses API`、`wire_api = "responses"`、中文只支持/仅支持/不支持提示、

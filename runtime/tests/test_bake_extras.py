@@ -41,6 +41,10 @@ class BakeBundledPluginsTest(unittest.TestCase):
             'removed': [],
         }
 
+    def test_builtin_yeqiu_armor_preset_is_kept(self):
+        # 叶秋破甲 Agent 预设随包分发，不能在被剔除名单里
+        self.assertIn('yeqiu-armor', bake.KEEP_BUNDLES)
+
     def test_rewrites_dsh_version_and_adds_exemption_for_every_kept_plugin(self):
         keep = {
             'bundles': set(bake.KEEP_BUNDLES),

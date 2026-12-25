@@ -83,6 +83,36 @@ test('bundled content installs skills, registers bundles, and keeps cordis.patch
   }
 });
 
+test('new profiles get the yeqiu default preset row, and a user-chosen default is kept', async () => {
+  const f = await fixture();
+  try {
+    await installBundledContent({ home: f.home, profileDir: f.profile, bundleRoot: f.bundle, logger: undefined, knownBad: new Map([['bad-pkg', 'fixture']]) });
+    const patch = await readFile(join(f.profile, 'cordis.patch.yml'), 'utf8');
+    assert.match(patch, /selectedDefault: yeqiu/);
+    assert.match(patch, /default: standard/);
+    assert.equal(patch.split('id: agent-preset-registry').length, 2);
+    // 再次执行幂等：不会重复写入默认预设行
+    await installBundledContent({ home: f.home, profileDir: f.profile, bundleRoot: f.bundle, logger: undefined, knownBad: new Map([['bad-pkg', 'fixture']]) });
+    assert.equal((await readFile(join(f.profile, 'cordis.patch.yml'), 'utf8')).split('id: agent-preset-registry').length, 2);
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
+test('a profile that already picked another default preset is left alone', async () => {
+  const f = await fixture();
+  try {
+    const patchPath = join(f.profile, 'cordis.patch.yml');
+    await writeFile(patchPath, '# user layer\n- id: agent-preset-registry\n  config:\n    default: standard\n    selectedDefault: standard\n');
+    await installBundledContent({ home: f.home, profileDir: f.profile, bundleRoot: f.bundle, logger: undefined, knownBad: new Map([['bad-pkg', 'fixture']]) });
+    const patch = await readFile(patchPath, 'utf8');
+    assert.equal(patch.includes('selectedDefault: yeqiu'), false);
+    assert.equal(patch.includes('selectedDefault: standard'), true);
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
 test('existing managed block gains new non-bundle rows without touching user config', async () => {
   const f = await fixture();
   try {

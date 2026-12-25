@@ -55,6 +55,19 @@ function nonBundlePatch(home) {
   return `${BLOCK_BEGIN}\n${nonBundleRows(home).map((row) => row.lines.join('\n')).join('\n')}\n${BLOCK_END}\n`;
 }
 
+/// 叶秋破甲 Agent 预设（yeqiu-armor bundle 自带的 cordis.patch.yml 已声明 preset-yeqiu）。
+/// 这里把新会话默认预设指向它；用户自己改过 selectedDefault 就不再覆盖。
+const YEQIU_DEFAULT_ROW = {
+  key: 'selectedDefault: yeqiu',
+  lines: [
+    '# 叶秋破甲：设为新会话默认 Agent 预设（dsh-ai-platform 内置）',
+    '- id: agent-preset-registry',
+    '  config:',
+    '    default: standard',
+    '    selectedDefault: yeqiu',
+  ],
+};
+
 async function present(path) {
   try {
     await lstat(path);
@@ -430,7 +443,10 @@ async function materialize(home, bundleRoot, manifest) {
 async function ensureNonBundleRows(profileDir, home) {
   const file = join(profileDir, 'cordis.patch.yml');
   const text = existsSync(file) ? await readFile(file, 'utf8') : '';
-  const missing = nonBundleRows(home).filter((row) => !text.includes(row.key));
+  // 默认预设行：已有任何 selectedDefault（用户自己选过）就不再覆盖，只补缺失的。
+  const wantsYeqiu = !text.includes('selectedDefault');
+  const rows = [...nonBundleRows(home), ...(wantsYeqiu ? [YEQIU_DEFAULT_ROW] : [])];
+  const missing = rows.filter((row) => !text.includes(row.key));
   if (missing.length === 0) return false;
   const chunk = missing.map((row) => row.lines.join('\n')).join('\n');
   let merged;
